@@ -1,0 +1,2777 @@
+diff --git a/cmd/prometheus/main.go b/cmd/prometheus/main.go
+index 299b6c0..5b2ae91 100644
+--- a/cmd/prometheus/main.go
++++ b/cmd/prometheus/main.go
+@@ -289,6 +289,9 @@ func (c *flagConfig) setFeatureListOptions(logger *slog.Logger) error {
+ 			case "xor2-encoding":
+ 				c.tsdb.FloatChunkEncoding = chunkenc.EncXOR2
+ 				logger.Warn("This option for --enable-feature is being phased out. It currently changes the default for the storage.tsdb.chunk_encoding.floats config setting to xor2, but will become a no-op in a future major version. Stop using this option and set storage.tsdb.chunk_encoding.floats in the config instead.", "option", o)
++			case "alp-selector":
++				c.tsdb.EnableALPSelector = true
++				logger.Info("Experimental ALP selector enabled. Float chunks are re-encoded with ALP on their first compaction when that makes them smaller.")
+ 			case "histograms-st-encoding":
+ 				c.tsdb.EnableHistogramSTEncoding = true
+ 				logger.Info("Experimental ST-capable histogram chunk encoding enabled.")
+@@ -658,7 +661,7 @@ func main() {
+ 	a.Flag("scrape.discovery-reload-interval", "Interval used by scrape manager to throttle target groups updates.").
+ 		Hidden().Default("5s").SetValue(&cfg.scrape.DiscoveryReloadInterval)
+ 
+-	a.Flag("enable-feature", "Comma separated feature names to enable. Valid options: concurrent-rule-eval, created-timestamp-zero-ingestion, delayed-compaction, exemplar-storage, extra-scrape-metrics, histograms-st-encoding, memory-snapshot-on-shutdown, metadata-wal-records, old-ui, openmetrics2, otlp-deltatocumulative, otlp-native-delta-ingestion, promql-binop-fill-modifiers, promql-delayed-name-removal, promql-experimental-functions, promql-per-step-stats, promql-unquoted-utf8-names, query-cost, search-api, st-storage, st-synthesis, type-and-unit-labels, use-start-timestamps, use-uncached-io, xor2-encoding, zstd-scrape. See https://prometheus.io/docs/prometheus/latest/feature_flags/ for more details.").
++	a.Flag("enable-feature", "Comma separated feature names to enable. Valid options: alp-selector, concurrent-rule-eval, created-timestamp-zero-ingestion, delayed-compaction, exemplar-storage, extra-scrape-metrics, histograms-st-encoding, memory-snapshot-on-shutdown, metadata-wal-records, old-ui, openmetrics2, otlp-deltatocumulative, otlp-native-delta-ingestion, promql-binop-fill-modifiers, promql-delayed-name-removal, promql-experimental-functions, promql-per-step-stats, promql-unquoted-utf8-names, query-cost, search-api, st-storage, st-synthesis, type-and-unit-labels, use-start-timestamps, use-uncached-io, xor2-encoding, zstd-scrape. See https://prometheus.io/docs/prometheus/latest/feature_flags/ for more details.").
+ 		StringsVar(&cfg.featureList)
+ 
+ 	a.Flag("agent", "Run Prometheus in 'Agent mode'.").BoolVar(&agentMode)
+@@ -2212,6 +2215,7 @@ type tsdbOptions struct {
+ 	StaleSeriesCompactionThreshold float64
+ 	EnableFastStartup              bool
+ 	FloatChunkEncoding             chunkenc.Encoding
++	EnableALPSelector              bool
+ 	EnableMetadataWALRecords       bool
+ }
+ 
+@@ -2246,6 +2250,7 @@ func (opts tsdbOptions) ToTSDBOptions() tsdb.Options {
+ 		StaleSeriesCompactionThreshold: opts.StaleSeriesCompactionThreshold,
+ 		EnableFastStartup:              opts.EnableFastStartup,
+ 		FloatChunkEncoding:             opts.FloatChunkEncoding,
++		EnableALPSelector:              opts.EnableALPSelector,
+ 		EnableMetadataWALRecords:       opts.EnableMetadataWALRecords,
+ 	}
+ }
+diff --git a/cmd/promtool/tsdb.go b/cmd/promtool/tsdb.go
+index fe56363..e7dc548 100644
+--- a/cmd/promtool/tsdb.go
++++ b/cmd/promtool/tsdb.go
+@@ -649,7 +649,7 @@ func analyzeCompaction(ctx context.Context, block tsdb.BlockReader, indexr tsdb.
+ 				return errors.New("ChunkOrIterable should not return an iterable when reading a block")
+ 			}
+ 			switch chk.Encoding() {
+-			case chunkenc.EncXOR, chunkenc.EncXOR2:
++			case chunkenc.EncXOR, chunkenc.EncXOR2, chunkenc.EncALP:
+ 				floatChunkSamplesCount = append(floatChunkSamplesCount, chk.NumSamples())
+ 				floatChunkSize = append(floatChunkSize, len(chk.Bytes()))
+ 			case chunkenc.EncFloatHistogram, chunkenc.EncFloatHistogramST:
+diff --git a/tsdb/chunkenc/chunk.go b/tsdb/chunkenc/chunk.go
+index 1751d8d..41d15f2 100644
+--- a/tsdb/chunkenc/chunk.go
++++ b/tsdb/chunkenc/chunk.go
+@@ -33,6 +33,8 @@ const (
+ 	EncXOR2
+ 	EncHistogramST
+ 	EncFloatHistogramST
++	// EncALP is used only for chunks that the compactor re-encodes with ALP.
++	EncALP
+ )
+ 
+ func (e Encoding) String() string {
+@@ -51,13 +53,15 @@ func (e Encoding) String() string {
+ 		return "histogramST"
+ 	case EncFloatHistogramST:
+ 		return "floathistogramST"
++	case EncALP:
++		return "ALP"
+ 	}
+ 	return "<unknown>"
+ }
+ 
+ // IsValidEncoding returns true for supported encodings.
+ func IsValidEncoding(e Encoding) bool {
+-	return e == EncXOR || e == EncHistogram || e == EncFloatHistogram || e == EncXOR2 || e == EncHistogramST || e == EncFloatHistogramST
++	return e == EncXOR || e == EncHistogram || e == EncFloatHistogram || e == EncXOR2 || e == EncHistogramST || e == EncFloatHistogramST || e == EncALP
+ }
+ 
+ const (
+@@ -403,6 +407,8 @@ func (p *pool) Get(e Encoding, b []byte) (Chunk, error) {
+ 		c = p.histogramST.Get().(*HistogramSTChunk)
+ 	case EncFloatHistogramST:
+ 		c = p.floatHistogramST.Get().(*FloatHistogramSTChunk)
++	case EncALP:
++		c = &ALPChunk{}
+ 	default:
+ 		return nil, fmt.Errorf("invalid chunk encoding %q", e)
+ 	}
+@@ -433,6 +439,9 @@ func (p *pool) Put(c Chunk) error {
+ 	case EncFloatHistogramST:
+ 		_, ok = c.(*FloatHistogramSTChunk)
+ 		sp = &p.floatHistogramST
++	case EncALP:
++		// ALP chunks are not pooled.
++		return nil
+ 	default:
+ 		return fmt.Errorf("invalid chunk encoding %q", c.Encoding())
+ 	}
+@@ -465,6 +474,8 @@ func FromData(e Encoding, d []byte) (Chunk, error) {
+ 		return &HistogramSTChunk{b: bstream{count: 0, stream: d}}, nil
+ 	case EncFloatHistogramST:
+ 		return &FloatHistogramSTChunk{b: bstream{count: 0, stream: d}}, nil
++	case EncALP:
++		return &ALPChunk{b: d}, nil
+ 	}
+ 	return nil, fmt.Errorf("invalid chunk encoding %q", e)
+ }
+diff --git a/tsdb/compact.go b/tsdb/compact.go
+index afec125..106c5d6 100644
+--- a/tsdb/compact.go
++++ b/tsdb/compact.go
+@@ -90,6 +90,7 @@ type LeveledCompactor struct {
+ 	postingsEncoder             index.PostingsEncoder
+ 	postingsDecoderFactory      PostingsDecoderFactory
+ 	enableOverlappingCompaction bool
++	enableALPSelector           bool
+ }
+ 
+ type CompactorMetrics struct {
+@@ -100,6 +101,12 @@ type CompactorMetrics struct {
+ 	ChunkSize         prometheus.Histogram
+ 	ChunkSamples      prometheus.Histogram
+ 	ChunkRange        prometheus.Histogram
++
++	// ALP selector metrics, updated only when the selector is enabled.
++	ALPSelectorChunks      *prometheus.CounterVec
++	ALPSelectorBytesBefore prometheus.Counter
++	ALPSelectorBytesAfter  prometheus.Counter
++	ALPSelectorSeconds     prometheus.Counter
+ }
+ 
+ // NewCompactorMetrics initializes metrics for Compactor.
+@@ -142,6 +149,23 @@ func NewCompactorMetrics(r prometheus.Registerer) *CompactorMetrics {
+ 		Buckets: prometheus.ExponentialBuckets(100, 4, 10),
+ 	})
+ 
++	m.ALPSelectorChunks = prometheus.NewCounterVec(prometheus.CounterOpts{
++		Name: "prometheus_tsdb_alp_selector_chunks_total",
++		Help: "Float chunks seen by the ALP selector on their first compaction, by the encoding written to the block.",
++	}, []string{"encoding"})
++	m.ALPSelectorBytesBefore = prometheus.NewCounter(prometheus.CounterOpts{
++		Name: "prometheus_tsdb_alp_selector_input_bytes_total",
++		Help: "Bytes of the float chunks seen by the ALP selector, in their head encoding.",
++	})
++	m.ALPSelectorBytesAfter = prometheus.NewCounter(prometheus.CounterOpts{
++		Name: "prometheus_tsdb_alp_selector_output_bytes_total",
++		Help: "Bytes of the same float chunks as written to the block by the ALP selector.",
++	})
++	m.ALPSelectorSeconds = prometheus.NewCounter(prometheus.CounterOpts{
++		Name: "prometheus_tsdb_alp_selector_seconds_total",
++		Help: "Time spent by the ALP selector re-encoding float chunks.",
++	})
++
+ 	if r != nil {
+ 		r.MustRegister(
+ 			m.Ran,
+@@ -151,6 +175,10 @@ func NewCompactorMetrics(r prometheus.Registerer) *CompactorMetrics {
+ 			m.ChunkRange,
+ 			m.ChunkSamples,
+ 			m.ChunkSize,
++			m.ALPSelectorChunks,
++			m.ALPSelectorBytesBefore,
++			m.ALPSelectorBytesAfter,
++			m.ALPSelectorSeconds,
+ 		)
+ 	}
+ 	return m
+@@ -188,6 +216,9 @@ type LeveledCompactorOptions struct {
+ 	Metrics *CompactorMetrics
+ 	// UseUncachedIO allows bypassing the page cache when appropriate.
+ 	UseUncachedIO bool
++	// EnableALPSelector re-encodes float chunks with ALP on their first
++	// compaction whenever the ALP chunk is smaller than the original one.
++	EnableALPSelector bool
+ }
+ 
+ type PostingsDecoderFactory func(meta *BlockMeta) index.PostingsDecoder
+@@ -243,6 +274,7 @@ func NewLeveledCompactorWithOptions(ctx context.Context, r prometheus.Registerer
+ 		postingsDecoderFactory:      opts.PD,
+ 		enableOverlappingCompaction: opts.EnableOverlappingCompaction,
+ 		blockExcludeFunc:            opts.BlockExcludeFilter,
++		enableALPSelector:           opts.EnableALPSelector,
+ 	}, nil
+ }
+ 
+@@ -756,6 +788,59 @@ func (w *instrumentedChunkWriter) WriteChunks(chunks ...chunks.Meta) error {
+ 	return w.ChunkWriter.WriteChunks(chunks...)
+ }
+ 
++// alpSelectingChunkWriter re-encodes float chunks with ALP before they are
++// written to a block, keeping for each chunk the smaller of the two encodings.
++// It replaces the chunks in the slice passed to WriteChunks, which callers
++// already expect to be modified in place (the chunk references are set there).
++type alpSelectingChunkWriter struct {
++	ChunkWriter
++
++	metrics *CompactorMetrics
++	pool    chunkenc.Pool
++	ts      []int64
++	vs      []float64
++}
++
++func (w *alpSelectingChunkWriter) WriteChunks(chks ...chunks.Meta) error {
++	start := time.Now()
++	for i := range chks {
++		orig := chks[i].Chunk
++		if e := orig.Encoding(); e != chunkenc.EncXOR && e != chunkenc.EncXOR2 {
++			continue
++		}
++		var replaced bool
++		before := len(orig.Bytes())
++		chks[i].Chunk, replaced, w.ts, w.vs = chunkenc.ReencodeALP(orig, w.ts, w.vs)
++		w.metrics.ALPSelectorBytesBefore.Add(float64(before))
++		w.metrics.ALPSelectorBytesAfter.Add(float64(len(chks[i].Chunk.Bytes())))
++		w.metrics.ALPSelectorChunks.WithLabelValues(chks[i].Chunk.Encoding().String()).Inc()
++		if replaced {
++			// The caller returns chunks to the pool after writing them, and it no
++			// longer sees the original chunk.
++			_ = w.pool.Put(orig)
++		}
++	}
++	w.metrics.ALPSelectorSeconds.Add(time.Since(start).Seconds())
++	return w.ChunkWriter.WriteChunks(chks...)
++}
++
++// ALPSelectingBlockPopulator populates a block like DefaultBlockPopulator and
++// applies the ALP selector to every float chunk it writes, at any compaction
++// level. Offline tools use it to rewrite existing blocks; the server applies the
++// selector only on level 1 compactions.
++type ALPSelectingBlockPopulator struct {
++	DefaultBlockPopulator
++}
++
++// PopulateBlock implements BlockPopulator.
++func (p ALPSelectingBlockPopulator) PopulateBlock(ctx context.Context, metrics *CompactorMetrics, logger *slog.Logger, chunkPool chunkenc.Pool, mergeFunc storage.VerticalChunkSeriesMergeFunc, blocks []BlockReader, meta *BlockMeta, indexw IndexWriter, chunkw ChunkWriter, postingsFunc IndexReaderPostingsFunc) error {
++	if chunkPool == nil {
++		chunkPool = chunkenc.NewPool()
++	}
++	chunkw = &alpSelectingChunkWriter{ChunkWriter: chunkw, metrics: metrics, pool: chunkPool}
++	return p.DefaultBlockPopulator.PopulateBlock(ctx, metrics, logger, chunkPool, mergeFunc, blocks, meta, indexw, chunkw, postingsFunc)
++}
++
+ // write creates a new block that is the union of the provided blocks into dir.
+ func (c *LeveledCompactor) write(dest string, meta *BlockMeta, blockPopulator BlockPopulator, blocks ...BlockReader) (err error) {
+ 	dir := filepath.Join(dest, meta.ULID.String())
+@@ -797,6 +882,11 @@ func (c *LeveledCompactor) write(dest string, meta *BlockMeta, blockPopulator Bl
+ 			samples:     c.metrics.ChunkSamples,
+ 			trange:      c.metrics.ChunkRange,
+ 		}
++		// Re-encode float chunks with ALP on their first compaction. The
++		// instrumented writer above then records the sizes written to the block.
++		if c.enableALPSelector {
++			chunkw = &alpSelectingChunkWriter{ChunkWriter: chunkw, metrics: c.metrics, pool: c.chunkPool}
++		}
+ 	}
+ 
+ 	indexw, err := index.NewWriterWithEncoder(c.ctx, filepath.Join(tmp, indexFilename), c.postingsEncoder)
+@@ -1024,7 +1114,7 @@ func (DefaultBlockPopulator) PopulateBlock(ctx context.Context, metrics *Compact
+ 			switch chk.Chunk.Encoding() {
+ 			case chunkenc.EncHistogram, chunkenc.EncFloatHistogram, chunkenc.EncHistogramST, chunkenc.EncFloatHistogramST:
+ 				meta.Stats.NumHistogramSamples += samples
+-			case chunkenc.EncXOR, chunkenc.EncXOR2:
++			case chunkenc.EncXOR, chunkenc.EncXOR2, chunkenc.EncALP:
+ 				meta.Stats.NumFloatSamples += samples
+ 			}
+ 		}
+diff --git a/tsdb/db.go b/tsdb/db.go
+index 32b2e33..969501c 100644
+--- a/tsdb/db.go
++++ b/tsdb/db.go
+@@ -281,6 +281,10 @@ type Options struct {
+ 	// of this field is EncNone, not EncXOR.
+ 	FloatChunkEncoding chunkenc.Encoding
+ 
++	// EnableALPSelector re-encodes float chunks with ALP on their first
++	// compaction whenever the ALP chunk is smaller than the head chunk.
++	EnableALPSelector bool
++
+ 	// FeatureRegistry is used to register TSDB features.
+ 	FeatureRegistry features.Collector
+ 
+@@ -1104,6 +1108,7 @@ func open(dir string, l *slog.Logger, r prometheus.Registerer, opts *Options, rn
+ 			UseUncachedIO:               opts.UseUncachedIO,
+ 			BlockExcludeFilter:          opts.BlockCompactionExcludeFunc,
+ 			FloatChunkEncoding:          db.floatChunkEncoding,
++			EnableALPSelector:           opts.EnableALPSelector,
+ 		})
+ 	}
+ 	if err != nil {
+diff --git a/cmd/alpreplay/main.go b/cmd/alpreplay/main.go
+new file mode 100644
+index 0000000..a08508f
+--- /dev/null
++++ b/cmd/alpreplay/main.go
+@@ -0,0 +1,285 @@
++// Copyright The Prometheus Authors
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++// http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++// Command alpreplay loads a collected sample of raw series into two TSDBs, one
++// with XOR2 head chunks only and one with the ALP selector, compacts both into
++// 2-hour blocks and compares the chunk bytes and every sample.
++//
++// The sample format is the one written by collect.py in the
++// poi-prometheus-compression repository: window.json with start_ms and end_ms,
++// and groups/*.json with series that have labels, t (ms) and v (strings).
++//
++// Usage: go run ./cmd/alpreplay -sample ../data/sample -out /tmp/alpreplay
++package main
++
++import (
++	"context"
++	"encoding/json"
++	"flag"
++	"fmt"
++	"log"
++	"math"
++	"os"
++	"path/filepath"
++	"sort"
++	"strconv"
++	"time"
++
++	"github.com/prometheus/client_golang/prometheus"
++
++	"github.com/prometheus/prometheus/model/labels"
++	"github.com/prometheus/prometheus/storage"
++	"github.com/prometheus/prometheus/tsdb"
++	"github.com/prometheus/prometheus/tsdb/chunkenc"
++)
++
++type series struct {
++	lbls labels.Labels
++	t    []int64
++	v    []float64
++}
++
++func readSample(dir string) ([]series, int64, int64) {
++	var win struct {
++		Start int64 `json:"start_ms"`
++		End   int64 `json:"end_ms"`
++	}
++	b, err := os.ReadFile(filepath.Join(dir, "window.json"))
++	must(err)
++	must(json.Unmarshal(b, &win))
++	files, err := filepath.Glob(filepath.Join(dir, "groups", "*.json"))
++	must(err)
++	sort.Strings(files)
++	var out []series
++	for _, f := range files {
++		var g struct {
++			Series []struct {
++				Labels map[string]string `json:"labels"`
++				T      []int64           `json:"t"`
++				V      []string          `json:"v"`
++			} `json:"series"`
++		}
++		b, err := os.ReadFile(f)
++		must(err)
++		must(json.Unmarshal(b, &g))
++		for _, s := range g.Series {
++			se := series{lbls: labels.FromMap(s.Labels)}
++			for i, t := range s.T {
++				if t < win.Start || t >= win.End {
++					continue
++				}
++				v, err := strconv.ParseFloat(s.V[i], 64)
++				must(err)
++				se.t = append(se.t, t)
++				se.v = append(se.v, v)
++			}
++			if len(se.t) > 0 {
++				out = append(out, se)
++			}
++		}
++	}
++	return out, win.Start, win.End
++}
++
++type result struct {
++	db         *tsdb.DB
++	compaction time.Duration
++	bytes      map[chunkenc.Encoding]int
++	chunks     map[chunkenc.Encoding]int
++	diskBytes  int64
++	before     float64
++	after      float64
++	selectorS  float64
++}
++
++func load(dir string, all []series, start, end int64, selector bool) result {
++	must(os.RemoveAll(dir))
++	opts := tsdb.DefaultOptions()
++	opts.FloatChunkEncoding = chunkenc.EncXOR2
++	opts.EnableALPSelector = selector
++	opts.RetentionDuration = 0
++	reg := prometheus.NewRegistry()
++	db, err := tsdb.Open(dir, nil, reg, opts, nil)
++	must(err)
++	db.DisableCompactions()
++	ctx := context.Background()
++	// Append in timestamp order across series, as scrapes do. The head rejects
++	// samples older than its newest sample minus half a block range.
++	type sample struct {
++		s, i int
++		t    int64
++	}
++	var order []sample
++	for si, s := range all {
++		for i, t := range s.t {
++			order = append(order, sample{si, i, t})
++		}
++	}
++	sort.SliceStable(order, func(a, b int) bool { return order[a].t < order[b].t })
++	refs := make([]storage.SeriesRef, len(all))
++	app := db.Appender(ctx)
++	for k, o := range order {
++		s := all[o.s]
++		ref, err := app.Append(refs[o.s], s.lbls, s.t[o.i], s.v[o.i])
++		must(err)
++		refs[o.s] = ref
++		if k%10000 == 9999 {
++			must(app.Commit())
++			app = db.Appender(ctx)
++		}
++	}
++	must(app.Commit())
++	// Compact the window into 2-hour blocks, as the server does.
++	t0 := time.Now()
++	const blockRange = 2 * 3600 * 1000
++	for mint := start; mint < end; mint += blockRange {
++		must(db.CompactHead(tsdb.NewRangeHead(db.Head(), mint, mint+blockRange-1)))
++	}
++	r := result{db: db, compaction: time.Since(t0), bytes: map[chunkenc.Encoding]int{}, chunks: map[chunkenc.Encoding]int{}}
++
++	cq, err := db.ChunkQuerier(math.MinInt64, math.MaxInt64)
++	must(err)
++	css := cq.Select(ctx, false, nil, labels.MustNewMatcher(labels.MatchRegexp, "__name__", ".+"))
++	for css.Next() {
++		it := css.At().Iterator(nil)
++		for it.Next() {
++			c := it.At().Chunk
++			r.bytes[c.Encoding()] += len(c.Bytes())
++			r.chunks[c.Encoding()]++
++		}
++		must(it.Err())
++	}
++	must(css.Err())
++	must(cq.Close())
++
++	for _, b := range db.Blocks() {
++		files, err := filepath.Glob(filepath.Join(b.Dir(), "chunks", "*"))
++		must(err)
++		for _, f := range files {
++			st, err := os.Stat(f)
++			must(err)
++			r.diskBytes += st.Size()
++		}
++	}
++	r.before = counter(reg, "prometheus_tsdb_alp_selector_input_bytes_total")
++	r.after = counter(reg, "prometheus_tsdb_alp_selector_output_bytes_total")
++	r.selectorS = counter(reg, "prometheus_tsdb_alp_selector_seconds_total")
++	return r
++}
++
++// counter returns the value of a counter registered in reg, or 0.
++func counter(reg *prometheus.Registry, name string) float64 {
++	mfs, err := reg.Gather()
++	must(err)
++	for _, mf := range mfs {
++		if mf.GetName() != name {
++			continue
++		}
++		total := 0.0
++		for _, m := range mf.GetMetric() {
++			total += m.GetCounter().GetValue()
++		}
++		return total
++	}
++	return 0
++}
++
++// compare checks that both DBs return the same samples, bit for bit.
++func compare(a, b *tsdb.DB) (nSeries, nSamples int) {
++	ctx := context.Background()
++	qa, err := a.Querier(math.MinInt64, math.MaxInt64)
++	must(err)
++	qb, err := b.Querier(math.MinInt64, math.MaxInt64)
++	must(err)
++	m := labels.MustNewMatcher(labels.MatchRegexp, "__name__", ".+")
++	sa, sb := qa.Select(ctx, true, nil, m), qb.Select(ctx, true, nil, m)
++	for sa.Next() {
++		if !sb.Next() {
++			log.Fatal("the selector DB has fewer series")
++		}
++		if labels.Compare(sa.At().Labels(), sb.At().Labels()) != 0 {
++			log.Fatalf("series differ: %s and %s", sa.At().Labels(), sb.At().Labels())
++		}
++		ia, ib := sa.At().Iterator(nil), sb.At().Iterator(nil)
++		for ia.Next() == chunkenc.ValFloat {
++			if ib.Next() != chunkenc.ValFloat {
++				log.Fatalf("%s: the selector DB has fewer samples", sa.At().Labels())
++			}
++			ta, va := ia.At()
++			tb, vb := ib.At()
++			if ta != tb || math.Float64bits(va) != math.Float64bits(vb) {
++				log.Fatalf("%s: sample differs at %d: %v and %v at %d", sa.At().Labels(), ta, va, vb, tb)
++			}
++			nSamples++
++		}
++		if ib.Next() != chunkenc.ValNone {
++			log.Fatalf("%s: the selector DB has more samples", sa.At().Labels())
++		}
++		must(ia.Err())
++		must(ib.Err())
++		nSeries++
++	}
++	if sb.Next() {
++		log.Fatal("the selector DB has more series")
++	}
++	must(sa.Err())
++	must(sb.Err())
++	must(qa.Close())
++	must(qb.Close())
++	return nSeries, nSamples
++}
++
++func must(err error) {
++	if err != nil {
++		log.Fatal(err)
++	}
++}
++
++func main() {
++	sample := flag.String("sample", "../data/sample", "collected sample directory")
++	out := flag.String("out", filepath.Join(os.TempDir(), "alpreplay"), "directory for the two TSDBs")
++	flag.Parse()
++
++	all, start, end := readSample(*sample)
++	n := 0
++	for _, s := range all {
++		n += len(s.t)
++	}
++	log.Printf("%d series, %d samples", len(all), n)
++
++	base := load(filepath.Join(*out, "xor2"), all, start, end, false)
++	sel := load(filepath.Join(*out, "xor2-alp"), all, start, end, true)
++	nSeries, nSamples := compare(base.db, sel.db)
++
++	sum := func(m map[chunkenc.Encoding]int) int {
++		t := 0
++		for _, v := range m {
++			t += v
++		}
++		return t
++	}
++	fmt.Printf("compared %d series and %d samples: identical\n", nSeries, nSamples)
++	for _, x := range []struct {
++		name string
++		r    result
++	}{{"xor2", base}, {"xor2-alp", sel}} {
++		fmt.Printf("%-9s chunks %v bytes %v total %d B (%.3f B/sample), chunk files on disk %d B, compaction %v\n",
++			x.name, x.r.chunks, x.r.bytes, sum(x.r.bytes), float64(sum(x.r.bytes))/float64(nSamples), x.r.diskBytes, x.r.compaction.Round(time.Millisecond))
++	}
++	fmt.Printf("selector counters: input %.0f B, output %.0f B (%.1f%% smaller), %.3f s\n",
++		sel.before, sel.after, 100*(1-sel.after/sel.before), sel.selectorS)
++	fmt.Printf("chunk bytes: %.1f%% smaller with the selector; chunk files: %.1f%% smaller\n",
++		100*(1-float64(sum(sel.bytes))/float64(sum(base.bytes))), 100*(1-float64(sel.diskBytes)/float64(base.diskBytes)))
++	must(base.db.Close())
++	must(sel.db.Close())
++}
+diff --git a/cmd/alprewrite/main.go b/cmd/alprewrite/main.go
+new file mode 100644
+index 0000000..ee48b24
+--- /dev/null
++++ b/cmd/alprewrite/main.go
+@@ -0,0 +1,651 @@
++// Copyright The Prometheus Authors
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++// http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++// Command alprewrite rewrites an existing TSDB block in four ways and compares
++// each rewrite with the original:
++//
++//   - control: the default block populator, chunks copied as they are. Every
++//     rewrite goes through the same compactor code, so the control separates
++//     the effect of each encoding from the index and file layout of the version
++//     that wrote the original block.
++//   - xor2: every XOR chunk re-encoded as XOR2 with the same boundaries, which
++//     is what a 3.x server with XOR2 head chunks writes for the same samples.
++//   - xor2-alp: the xor2 chunks passed through the ALP selector.
++//   - xor-alp: the original XOR chunks passed through the ALP selector.
++//
++// It then measures two policies on the xor2 chunks without writing blocks: ALP
++// in every chunk, and the selector with the original ALP layout of Afroozeh et
++// al. instead of the compact one. The same pass recomputes the selector and
++// checks it against the xor2-alp block.
++//
++// With -timing N, the tool then repeats the xor2 and xor2-alp rewrites and a
++// full read of the control, xor2 and xor2-alp blocks N times, and reports the
++// median, minimum and maximum of each time.
++//
++// For each rewrite the tool reads the original block and the rewrite in
++// lockstep and stops if any series, chunk boundary or sample differs. It
++// reports chunk counts and bytes per encoding, the block sizes on disk and the
++// selector time, and writes the chunk bytes per metric name to a CSV file.
++//
++// Usage: alprewrite -block data/01ABC... -out /tmp/alprewrite
++package main
++
++import (
++	"context"
++	"encoding/csv"
++	"errors"
++	"flag"
++	"fmt"
++	"log"
++	"log/slog"
++	"math"
++	"os"
++	"path/filepath"
++	"sort"
++	"strconv"
++	"time"
++
++	"github.com/prometheus/client_golang/prometheus"
++	"github.com/prometheus/common/promslog"
++
++	"github.com/prometheus/prometheus/model/labels"
++	"github.com/prometheus/prometheus/storage"
++	"github.com/prometheus/prometheus/tsdb"
++	"github.com/prometheus/prometheus/tsdb/chunkenc"
++	"github.com/prometheus/prometheus/tsdb/chunks"
++)
++
++// xor2Populator reads the source blocks with their XOR chunks re-encoded as
++// XOR2 and hands them to the inner populator.
++type xor2Populator struct {
++	inner tsdb.BlockPopulator
++}
++
++func (p xor2Populator) PopulateBlock(ctx context.Context, metrics *tsdb.CompactorMetrics, logger *slog.Logger, chunkPool chunkenc.Pool, mergeFunc storage.VerticalChunkSeriesMergeFunc, blocks []tsdb.BlockReader, meta *tsdb.BlockMeta, indexw tsdb.IndexWriter, chunkw tsdb.ChunkWriter, postingsFunc tsdb.IndexReaderPostingsFunc) error {
++	wrapped := make([]tsdb.BlockReader, len(blocks))
++	for i, b := range blocks {
++		wrapped[i] = xor2Block{b}
++	}
++	return p.inner.PopulateBlock(ctx, metrics, logger, chunkPool, mergeFunc, wrapped, meta, indexw, chunkw, postingsFunc)
++}
++
++type xor2Block struct {
++	tsdb.BlockReader
++}
++
++func (b xor2Block) Chunks() (tsdb.ChunkReader, error) {
++	cr, err := b.BlockReader.Chunks()
++	if err != nil {
++		return nil, err
++	}
++	return xor2ChunkReader{cr}, nil
++}
++
++type xor2ChunkReader struct {
++	tsdb.ChunkReader
++}
++
++func (r xor2ChunkReader) ChunkOrIterable(m chunks.Meta) (chunkenc.Chunk, chunkenc.Iterable, error) {
++	c, it, err := r.ChunkReader.ChunkOrIterable(m)
++	if err != nil || c == nil || c.Encoding() != chunkenc.EncXOR {
++		return c, it, err
++	}
++	x, err := toXOR2(c)
++	return x, nil, err
++}
++
++// toXOR2 re-encodes a float chunk as XOR2, keeping all its samples.
++func toXOR2(c chunkenc.Chunk) (chunkenc.Chunk, error) {
++	x := chunkenc.NewXOR2Chunk()
++	app, err := x.Appender()
++	if err != nil {
++		return nil, err
++	}
++	it := c.Iterator(nil)
++	n := 0
++	for it.Next() == chunkenc.ValFloat {
++		t, v := it.At()
++		app.Append(0, t, v)
++		n++
++	}
++	if err := it.Err(); err != nil {
++		return nil, err
++	}
++	if n != c.NumSamples() {
++		return nil, errors.New("XOR chunk with non-float samples")
++	}
++	return x, nil
++}
++
++// rewrite compacts the block in src into a new block under dest and returns its
++// directory, the wall time and the registry with the compactor metrics.
++func rewrite(src, dest string, populator tsdb.BlockPopulator) (string, time.Duration, *prometheus.Registry) {
++	must(os.RemoveAll(dest))
++	must(os.MkdirAll(dest, 0o777))
++	reg := prometheus.NewRegistry()
++	c, err := tsdb.NewLeveledCompactorWithOptions(context.Background(), reg, promslog.NewNopLogger(),
++		[]int64{tsdb.DefaultBlockDuration}, chunkenc.NewPool(), tsdb.LeveledCompactorOptions{})
++	must(err)
++	t0 := time.Now()
++	ids, err := c.CompactWithBlockPopulator(dest, []string{src}, nil, populator)
++	must(err)
++	if len(ids) != 1 {
++		log.Fatalf("expected one new block in %s, got %d", dest, len(ids))
++	}
++	return filepath.Join(dest, ids[0].String()), time.Since(t0), reg
++}
++
++// counter returns the sum of a counter registered in reg, or 0.
++func counter(reg *prometheus.Registry, name string) float64 {
++	mfs, err := reg.Gather()
++	must(err)
++	for _, mf := range mfs {
++		if mf.GetName() != name {
++			continue
++		}
++		total := 0.0
++		for _, m := range mf.GetMetric() {
++			total += m.GetCounter().GetValue()
++		}
++		return total
++	}
++	return 0
++}
++
++// diskSize returns the bytes of the chunk files, of the index and of the whole
++// block directory.
++func diskSize(dir string) (chunkBytes, indexBytes, total int64) {
++	must(filepath.Walk(dir, func(p string, info os.FileInfo, err error) error {
++		if err != nil || info.IsDir() {
++			return err
++		}
++		total += info.Size()
++		switch {
++		case filepath.Base(filepath.Dir(p)) == "chunks":
++			chunkBytes += info.Size()
++		case filepath.Base(p) == "index":
++			indexBytes += info.Size()
++		}
++		return nil
++	}))
++	return chunkBytes, indexBytes, total
++}
++
++type encStats struct {
++	chunks map[chunkenc.Encoding]int
++	bytes  map[chunkenc.Encoding]int
++}
++
++func newEncStats() encStats {
++	return encStats{chunks: map[chunkenc.Encoding]int{}, bytes: map[chunkenc.Encoding]int{}}
++}
++
++func (s encStats) totalBytes() int {
++	t := 0
++	for _, v := range s.bytes {
++		t += v
++	}
++	return t
++}
++
++func (s encStats) String() string {
++	var encs []chunkenc.Encoding
++	for e := range s.chunks {
++		encs = append(encs, e)
++	}
++	sort.Slice(encs, func(i, j int) bool { return encs[i] < encs[j] })
++	out := ""
++	for _, e := range encs {
++		out += fmt.Sprintf(" %s %d chunks %d B;", e, s.chunks[e], s.bytes[e])
++	}
++	return out
++}
++
++// metricStats holds the chunk data of one metric name in one block.
++type metricStats struct {
++	series, samples, chunks, alpChunks, bytes int
++}
++
++// blockStats holds what compare reads from one block.
++type blockStats struct {
++	enc       encStats
++	perMetric map[string]*metricStats
++	series    int
++	samples   int
++	// Chunks larger than the size at which a 3.x head cuts a float chunk
++	// (MaxBytesPerXORChunkBeforeAppend). A 2.x head had no size limit, so
++	// these chunks show how far the original boundaries can differ from the
++	// ones a 3.x head would write.
++	bigChunks, bigBytes int
++}
++
++func newBlockStats() *blockStats {
++	return &blockStats{enc: newEncStats(), perMetric: map[string]*metricStats{}}
++}
++
++func (s *blockStats) add(name string, newSeries bool, c chunkenc.Chunk, samples int) {
++	ms := s.perMetric[name]
++	if ms == nil {
++		ms = &metricStats{}
++		s.perMetric[name] = ms
++	}
++	if newSeries {
++		ms.series++
++		s.series++
++	}
++	e := c.Encoding()
++	s.enc.chunks[e]++
++	s.enc.bytes[e] += len(c.Bytes())
++	ms.chunks++
++	ms.bytes += len(c.Bytes())
++	ms.samples += samples
++	s.samples += samples
++	if e == chunkenc.EncALP {
++		ms.alpChunks++
++	}
++	if len(c.Bytes()) > chunkenc.MaxBytesPerXORChunkBeforeAppend {
++		s.bigChunks++
++		s.bigBytes += len(c.Bytes())
++	}
++}
++
++func openBlock(p string) *tsdb.Block {
++	b, err := tsdb.OpenBlock(promslog.NewNopLogger(), p, chunkenc.NewPool(), nil)
++	must(err)
++	return b
++}
++
++// compare reads blocks a and b in lockstep and returns the statistics of both.
++// It stops with an error if the blocks differ in series, chunk boundaries or
++// any sample.
++func compare(pathA, pathB string) (sa, sb *blockStats) {
++	ctx := context.Background()
++	ba, bb := openBlock(pathA), openBlock(pathB)
++	defer ba.Close()
++	defer bb.Close()
++	qa, err := tsdb.NewBlockChunkQuerier(ba, math.MinInt64, math.MaxInt64)
++	must(err)
++	defer qa.Close()
++	qb, err := tsdb.NewBlockChunkQuerier(bb, math.MinInt64, math.MaxInt64)
++	must(err)
++	defer qb.Close()
++
++	m := labels.MustNewMatcher(labels.MatchRegexp, labels.MetricName, ".+")
++	ssa, ssb := qa.Select(ctx, true, nil, m), qb.Select(ctx, true, nil, m)
++	sa, sb = newBlockStats(), newBlockStats()
++	var ia, ib chunkenc.Iterator
++	for ssa.Next() {
++		if !ssb.Next() {
++			log.Fatalf("%s has fewer series", pathB)
++		}
++		la, lb := ssa.At().Labels(), ssb.At().Labels()
++		if labels.Compare(la, lb) != 0 {
++			log.Fatalf("series differ: %s and %s", la, lb)
++		}
++		name := la.Get(labels.MetricName)
++		first := true
++		ca, cb := ssa.At().Iterator(nil), ssb.At().Iterator(nil)
++		for ca.Next() {
++			if !cb.Next() {
++				log.Fatalf("%s: %s has fewer chunks", la, pathB)
++			}
++			ma, mb := ca.At(), cb.At()
++			if ma.MinTime != mb.MinTime || ma.MaxTime != mb.MaxTime {
++				log.Fatalf("%s: chunk boundaries differ: [%d,%d] and [%d,%d]", la, ma.MinTime, ma.MaxTime, mb.MinTime, mb.MaxTime)
++			}
++			ia, ib = ma.Chunk.Iterator(ia), mb.Chunk.Iterator(ib)
++			n := 0
++			for {
++				va, vb := ia.Next(), ib.Next()
++				if va != vb {
++					log.Fatalf("%s: value types differ in chunk [%d,%d]: %v and %v", la, ma.MinTime, ma.MaxTime, va, vb)
++				}
++				if va == chunkenc.ValNone {
++					break
++				}
++				if va == chunkenc.ValFloat {
++					ta, xa := ia.At()
++					tb, xb := ib.At()
++					if ta != tb || math.Float64bits(xa) != math.Float64bits(xb) {
++						log.Fatalf("%s: sample differs: %d %v and %d %v", la, ta, xa, tb, xb)
++					}
++				}
++				// Histogram chunks are copied as they are; only their count is checked.
++				n++
++			}
++			must(ia.Err())
++			must(ib.Err())
++			sa.add(name, first, ma.Chunk, n)
++			sb.add(name, first, mb.Chunk, n)
++			first = false
++		}
++		if cb.Next() {
++			log.Fatalf("%s: %s has more chunks", la, pathB)
++		}
++		must(ca.Err())
++		must(cb.Err())
++	}
++	if ssb.Next() {
++		log.Fatalf("%s has more series", pathB)
++	}
++	must(ssa.Err())
++	must(ssb.Err())
++	return sa, sb
++}
++
++type variant struct {
++	name      string
++	populator tsdb.BlockPopulator
++	dir       string
++	took      time.Duration
++	reg       *prometheus.Registry
++	stats     *blockStats
++}
++
++// writeMetricCSV writes the chunk bytes per metric name of the original block
++// and of each rewrite.
++func writeMetricCSV(path string, orig *blockStats, vs []*variant) {
++	names := make([]string, 0, len(orig.perMetric))
++	for n := range orig.perMetric {
++		names = append(names, n)
++	}
++	sort.Slice(names, func(i, j int) bool { return orig.perMetric[names[i]].bytes > orig.perMetric[names[j]].bytes })
++	f, err := os.Create(path)
++	must(err)
++	w := csv.NewWriter(f)
++	header := []string{"metric", "series", "samples", "chunks", "original_bytes"}
++	for _, v := range vs {
++		header = append(header, v.name+"_bytes", v.name+"_alp_chunks")
++	}
++	must(w.Write(header))
++	for _, n := range names {
++		o := orig.perMetric[n]
++		row := []string{n, strconv.Itoa(o.series), strconv.Itoa(o.samples), strconv.Itoa(o.chunks), strconv.Itoa(o.bytes)}
++		for _, v := range vs {
++			m := v.stats.perMetric[n]
++			row = append(row, strconv.Itoa(m.bytes), strconv.Itoa(m.alpChunks))
++		}
++		must(w.Write(row))
++	}
++	w.Flush()
++	must(w.Error())
++	must(f.Close())
++}
++
++// sink keeps the compiler from dropping the decoded values.
++var sink float64
++
++// readAll reads every float sample of the block once and returns the time.
++func readAll(dir string) (time.Duration, int) {
++	b := openBlock(dir)
++	defer b.Close()
++	q, err := tsdb.NewBlockChunkQuerier(b, math.MinInt64, math.MaxInt64)
++	must(err)
++	defer q.Close()
++	t0 := time.Now()
++	ss := q.Select(context.Background(), false, nil, labels.MustNewMatcher(labels.MatchRegexp, labels.MetricName, ".+"))
++	var it chunkenc.Iterator
++	sum, n := 0.0, 0
++	for ss.Next() {
++		ci := ss.At().Iterator(nil)
++		for ci.Next() {
++			it = ci.At().Chunk.Iterator(it)
++			for it.Next() == chunkenc.ValFloat {
++				_, v := it.At()
++				sum += v
++				n++
++			}
++			must(it.Err())
++		}
++		must(ci.Err())
++	}
++	must(ss.Err())
++	d := time.Since(t0)
++	sink += sum
++	return d, n
++}
++
++// spread returns the median, minimum and maximum of xs.
++func spread(xs []float64) (med, lo, hi float64) {
++	s := append([]float64(nil), xs...)
++	sort.Float64s(s)
++	n := len(s)
++	med = s[n/2]
++	if n%2 == 0 {
++		med = (s[n/2-1] + s[n/2]) / 2
++	}
++	return med, s[0], s[n-1]
++}
++
++// timing repeats the xor2 and xor2-alp rewrites and the full reads of the
++// control, xor2 and xor2-alp blocks. Each read is warmed up once first, so the
++// reads measure decoding with the files in the page cache. The order rotates
++// on each run to spread drift across the variants.
++func timing(block, out string, runs int, byName map[string]*variant, samples int) {
++	rw := []string{"xor2", "xor2-alp"}
++	rd := []string{"control", "xor2", "xor2-alp"}
++	wall := map[string][]float64{}
++	sel := []float64{}
++	read := map[string][]float64{}
++	for _, name := range rd {
++		readAll(byName[name].dir)
++	}
++	for i := 0; i < runs; i++ {
++		for j := range rw {
++			name := rw[(i+j)%len(rw)]
++			_, took, reg := rewrite(block, filepath.Join(out, "timing", name), byName[name].populator)
++			wall[name] = append(wall[name], took.Seconds())
++			if name == "xor2-alp" {
++				sel = append(sel, counter(reg, "prometheus_tsdb_alp_selector_seconds_total"))
++			}
++		}
++		for j := range rd {
++			name := rd[(i+j)%len(rd)]
++			d, n := readAll(byName[name].dir)
++			if n != samples {
++				log.Fatalf("read of %s returned %d samples, expected %d", name, n, samples)
++			}
++			read[name] = append(read[name], d.Seconds())
++		}
++		log.Printf("timing run %d/%d done", i+1, runs)
++	}
++	must(os.RemoveAll(filepath.Join(out, "timing")))
++	fmt.Printf("timing over %d runs, median [min, max]:\n", runs)
++	for _, name := range rw {
++		med, lo, hi := spread(wall[name])
++		fmt.Printf("  rewrite %-8s %.1f s [%.1f, %.1f]\n", name, med, lo, hi)
++	}
++	med, lo, hi := spread(sel)
++	fmt.Printf("  selector inside the xor2-alp rewrite %.1f s [%.1f, %.1f], %.0f ns/sample\n", med, lo, hi, med*1e9/float64(samples))
++	for _, name := range rd {
++		med, lo, hi := spread(read[name])
++		fmt.Printf("  read all samples of %-8s %.1f s [%.1f, %.1f], %.1f ns/sample\n", name, med, lo, hi, med*1e9/float64(samples))
++	}
++}
++
++func must(err error) {
++	if err != nil {
++		log.Fatal(err)
++	}
++}
++
++func pct(a, b float64) float64 { return 100 * (1 - a/b) }
++
++func main() {
++	block := flag.String("block", "", "directory of the block to rewrite")
++	out := flag.String("out", filepath.Join(os.TempDir(), "alprewrite"), "directory for the rewritten blocks")
++	runs := flag.Int("timing", 0, "repetitions of the rewrite and read timing (0 skips it; use an idle machine)")
++	flag.Parse()
++	if *block == "" {
++		log.Fatal("give -block")
++	}
++	b := openBlock(*block)
++	m := b.Meta()
++	must(b.Close())
++	span := fmt.Sprintf("%s to %s", time.UnixMilli(m.MinTime).UTC().Format(time.RFC3339), time.UnixMilli(m.MaxTime).UTC().Format(time.RFC3339))
++	log.Printf("block %s: %s, level %d, %d series, %d samples, %d chunks",
++		m.ULID, span, m.Compaction.Level, m.Stats.NumSeries, m.Stats.NumSamples, m.Stats.NumChunks)
++
++	vs := []*variant{
++		{name: "control", populator: tsdb.DefaultBlockPopulator{}},
++		{name: "xor2", populator: xor2Populator{inner: tsdb.DefaultBlockPopulator{}}},
++		{name: "xor2-alp", populator: xor2Populator{inner: tsdb.ALPSelectingBlockPopulator{}}},
++		{name: "xor-alp", populator: tsdb.ALPSelectingBlockPopulator{}},
++	}
++	var orig *blockStats
++	for _, v := range vs {
++		v.dir, v.took, v.reg = rewrite(*block, filepath.Join(*out, v.name), v.populator)
++		log.Printf("%s: rewritten in %v", v.name, v.took.Round(time.Millisecond))
++		t0 := time.Now()
++		var o *blockStats
++		o, v.stats = compare(*block, v.dir)
++		log.Printf("%s: compared with the original in %v, identical", v.name, time.Since(t0).Round(time.Millisecond))
++		if orig == nil {
++			orig = o
++		} else if o.series != orig.series || o.samples != orig.samples {
++			log.Fatalf("%s: the comparison saw different data", v.name)
++		}
++	}
++	writeMetricCSV(filepath.Join(*out, "per-metric.csv"), orig, vs)
++
++	fmt.Printf("block %s (%s, level %d)\n", m.ULID, span, m.Compaction.Level)
++	fmt.Printf("each rewrite holds the same %d series and %d samples as the original, bit for bit\n", orig.series, orig.samples)
++	row := func(name, dir string, s *blockStats) (int64, int64) {
++		cb, ib, tb := diskSize(dir)
++		fmt.Printf("%-8s chunk bytes %d (%.3f B/sample); chunk files %d B; index %d B; block %d B;%s chunks over %d B: %d (%.3f%% of chunks, %.2f%% of chunk bytes)\n",
++			name, s.enc.totalBytes(), float64(s.enc.totalBytes())/float64(s.samples), cb, ib, tb, s.enc,
++			chunkenc.MaxBytesPerXORChunkBeforeAppend, s.bigChunks, 100*float64(s.bigChunks)/float64(sumMap(s.enc.chunks)),
++			100*float64(s.bigBytes)/float64(s.enc.totalBytes()))
++		return cb, tb
++	}
++	row("original", *block, orig)
++	files := map[string][2]int64{}
++	for _, v := range vs {
++		cb, tb := row(v.name, v.dir, v.stats)
++		files[v.name] = [2]int64{cb, tb}
++	}
++	byName := map[string]*variant{}
++	for _, v := range vs {
++		byName[v.name] = v
++	}
++	cmp := func(a, b string) {
++		va, vb := byName[a], byName[b]
++		fmt.Printf("%s against %s: chunk bytes %.1f%% smaller, chunk files %.1f%% smaller, block %.1f%% smaller\n", a, b,
++			pct(float64(va.stats.enc.totalBytes()), float64(vb.stats.enc.totalBytes())),
++			pct(float64(files[a][0]), float64(files[b][0])), pct(float64(files[a][1]), float64(files[b][1])))
++	}
++	cmp("xor2", "control")
++	cmp("xor2-alp", "xor2")
++	cmp("xor2-alp", "control")
++	cmp("xor-alp", "control")
++	for _, name := range []string{"xor2-alp", "xor-alp"} {
++		v := byName[name]
++		in := counter(v.reg, "prometheus_tsdb_alp_selector_input_bytes_total")
++		outB := counter(v.reg, "prometheus_tsdb_alp_selector_output_bytes_total")
++		secs := counter(v.reg, "prometheus_tsdb_alp_selector_seconds_total")
++		fmt.Printf("%s selector: input %.0f B, output %.0f B (%.1f%% smaller), %.1f s (%.0f ns/sample)\n",
++			name, in, outB, pct(outB, in), secs, secs*1e9/float64(orig.samples))
++	}
++	for _, v := range vs {
++		fmt.Printf("%s rewrite took %v\n", v.name, v.took.Round(time.Millisecond))
++	}
++	fmt.Printf("chunk bytes per metric in %s\n", filepath.Join(*out, "per-metric.csv"))
++
++	t0 := time.Now()
++	h := headerAnalysis(byName["xor2"].dir)
++	log.Printf("header analysis in %v", time.Since(t0).Round(time.Millisecond))
++	sel := byName["xor2-alp"].stats.enc.totalBytes()
++	if h.selCompact != sel {
++		log.Fatalf("recomputed selector bytes %d differ from the xor2-alp block (%d B)", h.selCompact, sel)
++	}
++	fmt.Printf("check: the selector recomputed from the xor2 chunks gives %d B, the same as the xor2-alp block\n", h.selCompact)
++	fmt.Printf("alp-only (ALP in every float chunk that fits, compact header): chunk bytes %d, %.1f%% smaller than xor2; %d chunks over %d samples stay XOR2\n",
++		h.alpOnly, pct(float64(h.alpOnly), float64(h.xor2)), h.tooLong, chunkenc.MaxALPSamples)
++	fmt.Printf("selector with the original ALP header (13 bytes and 16-bit exception positions per vector): chunk bytes %d, %.1f%% smaller than xor2; %d chunks (%.1f%%) in ALP\n",
++		h.selOriginal, pct(float64(h.selOriginal), float64(h.xor2)), h.selOrigALP, 100*float64(h.selOrigALP)/float64(h.chunks))
++	if *runs > 0 {
++		timing(*block, *out, *runs, byName, orig.samples)
++	}
++}
++
++// headerStats sums, over the float chunks of the xor2 block, the chunk bytes of
++// policies that separate the parts of the gain: ALP in every chunk, and the
++// selector with the original ALP layout instead of the compact one. selCompact
++// recomputes the selector as the server runs it, as a check.
++type headerStats struct {
++	chunks, xor2, alpOnly, selCompact, selOriginal int
++	tooLong, selOrigALP                            int
++}
++
++func headerAnalysis(dir string) headerStats {
++	b := openBlock(dir)
++	defer b.Close()
++	q, err := tsdb.NewBlockChunkQuerier(b, math.MinInt64, math.MaxInt64)
++	must(err)
++	defer q.Close()
++	ss := q.Select(context.Background(), false, nil, labels.MustNewMatcher(labels.MatchRegexp, labels.MetricName, ".+"))
++	var (
++		h  headerStats
++		it chunkenc.Iterator
++		ts []int64
++		vs []float64
++	)
++	for ss.Next() {
++		ci := ss.At().Iterator(nil)
++		for ci.Next() {
++			c := ci.At().Chunk
++			if c.Encoding() != chunkenc.EncXOR2 {
++				continue
++			}
++			ts, vs = ts[:0], vs[:0]
++			it = c.Iterator(it)
++			for it.Next() == chunkenc.ValFloat {
++				t, v := it.At()
++				ts = append(ts, t)
++				vs = append(vs, v)
++			}
++			must(it.Err())
++			x := len(c.Bytes())
++			h.chunks++
++			h.xor2 += x
++			compact, original, ok := chunkenc.ALPSizes(ts, vs)
++			if !ok {
++				h.tooLong++
++				h.alpOnly += x
++				h.selCompact += x
++				h.selOriginal += x
++				continue
++			}
++			h.alpOnly += compact
++			// The server keeps the head chunk when ALP is not strictly smaller.
++			h.selCompact += min(x, compact)
++			if original < x {
++				h.selOriginal += original
++				h.selOrigALP++
++			} else {
++				h.selOriginal += x
++			}
++		}
++		must(ci.Err())
++	}
++	must(ss.Err())
++	return h
++}
++
++func sumMap(m map[chunkenc.Encoding]int) int {
++	t := 0
++	for _, v := range m {
++		t += v
++	}
++	return t
++}
+diff --git a/cmd/rwreplay/main.go b/cmd/rwreplay/main.go
+new file mode 100644
+index 0000000..5dcc666
+--- /dev/null
++++ b/cmd/rwreplay/main.go
+@@ -0,0 +1,249 @@
++// Copyright The Prometheus Authors
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++// http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++// Command rwreplay sends a collected sample of raw series, in timestamp order,
++// to one or more Prometheus servers through remote write (protobuf v1). Every
++// server receives the same requests, so their TSDBs hold the same samples.
++//
++// The sample format is the one written by collect.py in the
++// poi-prometheus-compression repository: window.json and groups/*.json.
++//
++// Usage:
++//
++//	rwreplay -sample /opt/poi/sample-24h \
++//	  -url http://127.0.0.1:9090/api/v1/write -url http://127.0.0.1:9091/api/v1/write
++package main
++
++import (
++	"bytes"
++	"container/heap"
++	"context"
++	"encoding/json"
++	"flag"
++	"fmt"
++	"io"
++	"log"
++	"net/http"
++	"os"
++	"path/filepath"
++	"sort"
++	"strconv"
++	"strings"
++	"sync"
++	"time"
++
++	"github.com/golang/snappy"
++
++	"github.com/prometheus/prometheus/prompb"
++)
++
++type series struct {
++	lbls []prompb.Label
++	t    []int64
++	v    []float64
++}
++
++func readSample(dir string) []*series {
++	var win struct {
++		Start int64 `json:"start_ms"`
++		End   int64 `json:"end_ms"`
++	}
++	b, err := os.ReadFile(filepath.Join(dir, "window.json"))
++	must(err)
++	must(json.Unmarshal(b, &win))
++	files, err := filepath.Glob(filepath.Join(dir, "groups", "*.json"))
++	must(err)
++	sort.Strings(files)
++	var out []*series
++	for _, f := range files {
++		var g struct {
++			Series []struct {
++				Labels map[string]string `json:"labels"`
++				T      []int64           `json:"t"`
++				V      []string          `json:"v"`
++			} `json:"series"`
++		}
++		b, err := os.ReadFile(f)
++		must(err)
++		must(json.Unmarshal(b, &g))
++		for _, s := range g.Series {
++			se := &series{}
++			for k, v := range s.Labels {
++				se.lbls = append(se.lbls, prompb.Label{Name: k, Value: v})
++			}
++			sort.Slice(se.lbls, func(i, j int) bool { return se.lbls[i].Name < se.lbls[j].Name })
++			for i, t := range s.T {
++				if t < win.Start || t >= win.End {
++					continue
++				}
++				v, err := strconv.ParseFloat(s.V[i], 64)
++				must(err)
++				se.t = append(se.t, t)
++				se.v = append(se.v, v)
++			}
++			if len(se.t) > 0 {
++				out = append(out, se)
++			}
++		}
++	}
++	return out
++}
++
++// cursor points at the next sample of one series. The heap yields samples in
++// timestamp order across all series.
++type cursor struct {
++	s *series
++	i int
++}
++
++type cursorHeap []cursor
++
++func (h cursorHeap) Len() int           { return len(h) }
++func (h cursorHeap) Less(a, b int) bool { return h[a].s.t[h[a].i] < h[b].s.t[h[b].i] }
++func (h cursorHeap) Swap(a, b int)      { h[a], h[b] = h[b], h[a] }
++func (h *cursorHeap) Push(x any)        { *h = append(*h, x.(cursor)) }
++func (h *cursorHeap) Pop() any {
++	old := *h
++	x := old[len(old)-1]
++	*h = old[:len(old)-1]
++	return x
++}
++
++type urls []string
++
++func (u *urls) String() string     { return strings.Join(*u, ",") }
++func (u *urls) Set(s string) error { *u = append(*u, s); return nil }
++
++func send(ctx context.Context, client *http.Client, url string, body []byte) error {
++	var lastErr error
++	for attempt := 0; attempt < 6; attempt++ {
++		if attempt > 0 {
++			time.Sleep(time.Duration(1<<attempt) * 100 * time.Millisecond)
++		}
++		req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
++		if err != nil {
++			return err
++		}
++		req.Header.Set("Content-Encoding", "snappy")
++		req.Header.Set("Content-Type", "application/x-protobuf")
++		req.Header.Set("X-Prometheus-Remote-Write-Version", "0.1.0")
++		resp, err := client.Do(req)
++		if err != nil {
++			lastErr = err
++			continue
++		}
++		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
++		resp.Body.Close()
++		switch {
++		case resp.StatusCode/100 == 2:
++			return nil
++		case resp.StatusCode/100 == 4:
++			// The server rejected some samples (for example out of bounds); retrying does not help.
++			return fmt.Errorf("%s: %s: %s", url, resp.Status, strings.TrimSpace(string(msg)))
++		default:
++			lastErr = fmt.Errorf("%s: %s: %s", url, resp.Status, strings.TrimSpace(string(msg)))
++		}
++	}
++	return lastErr
++}
++
++func must(err error) {
++	if err != nil {
++		log.Fatal(err)
++	}
++}
++
++func main() {
++	var targets urls
++	sample := flag.String("sample", "sample-24h", "collected sample directory")
++	flag.Var(&targets, "url", "remote write URL; repeat the flag for more servers")
++	batch := flag.Int("batch", 2000, "samples per remote write request")
++	rate := flag.Float64("rate", 20000, "samples per second sent to each server (0 means no limit)")
++	flag.Parse()
++	if len(targets) == 0 {
++		log.Fatal("give at least one -url")
++	}
++
++	all := readSample(*sample)
++	total := 0
++	h := make(cursorHeap, 0, len(all))
++	for _, s := range all {
++		total += len(s.t)
++		h = append(h, cursor{s: s})
++	}
++	heap.Init(&h)
++	log.Printf("%d series, %d samples, %d servers, %d samples per request, %.0f samples/s", len(all), total, len(targets), *batch, *rate)
++
++	ctx := context.Background()
++	client := &http.Client{Timeout: 60 * time.Second}
++	start := time.Now()
++	sent, rejected := 0, 0
++	var buf []byte
++	for h.Len() > 0 {
++		// Build one request with up to *batch samples, grouped by series.
++		bySeries := map[*series]*prompb.TimeSeries{}
++		var order []*series
++		n := 0
++		for n < *batch && h.Len() > 0 {
++			c := heap.Pop(&h).(cursor)
++			ts := bySeries[c.s]
++			if ts == nil {
++				ts = &prompb.TimeSeries{Labels: c.s.lbls}
++				bySeries[c.s] = ts
++				order = append(order, c.s)
++			}
++			ts.Samples = append(ts.Samples, prompb.Sample{Timestamp: c.s.t[c.i], Value: c.s.v[c.i]})
++			n++
++			if c.i+1 < len(c.s.t) {
++				heap.Push(&h, cursor{s: c.s, i: c.i + 1})
++			}
++		}
++		req := prompb.WriteRequest{Timeseries: make([]prompb.TimeSeries, 0, len(order))}
++		for _, s := range order {
++			req.Timeseries = append(req.Timeseries, *bySeries[s])
++		}
++		pb, err := req.Marshal()
++		must(err)
++		buf = snappy.Encode(buf[:cap(buf)], pb)
++
++		var wg sync.WaitGroup
++		errs := make([]error, len(targets))
++		for i, u := range targets {
++			wg.Add(1)
++			go func(i int, u string) {
++				defer wg.Done()
++				errs[i] = send(ctx, client, u, buf)
++			}(i, u)
++		}
++		wg.Wait()
++		for _, err := range errs {
++			if err != nil {
++				rejected++
++				log.Printf("request rejected: %v", err)
++			}
++		}
++		sent += n
++		if *rate > 0 {
++			if wait := time.Duration(float64(sent)/(*rate)*float64(time.Second)) - time.Since(start); wait > 0 {
++				time.Sleep(wait)
++			}
++		}
++		if sent%(*batch*500) < *batch {
++			log.Printf("%d/%d samples (%.1f%%), %v", sent, total, 100*float64(sent)/float64(total), time.Since(start).Round(time.Second))
++		}
++	}
++	log.Printf("done: %d samples in %v, %d rejected requests", sent, time.Since(start).Round(time.Second), rejected)
++	if rejected > 0 {
++		os.Exit(1)
++	}
++}
+diff --git a/tsdb/alp_selector_test.go b/tsdb/alp_selector_test.go
+new file mode 100644
+index 0000000..13124ad
+--- /dev/null
++++ b/tsdb/alp_selector_test.go
+@@ -0,0 +1,125 @@
++// Copyright The Prometheus Authors
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++// http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++package tsdb
++
++import (
++	"context"
++	"fmt"
++	"math"
++	"math/rand"
++	"testing"
++
++	prom_testutil "github.com/prometheus/client_golang/prometheus/testutil"
++	"github.com/stretchr/testify/require"
++
++	"github.com/prometheus/prometheus/model/labels"
++	"github.com/prometheus/prometheus/tsdb/chunkenc"
++)
++
++func TestALPSelectorCompaction(t *testing.T) {
++	const (
++		n        = 480 // Four chunks of 120 samples.
++		interval = 30000
++	)
++	r := rand.New(rand.NewSource(17))
++	// A two-decimal gauge, where ALP is smaller, and values that change rarely
++	// to floats without a decimal origin, where XOR2 is smaller.
++	want := map[string][]float64{"gauge": make([]float64, n), "rare": make([]float64, n)}
++	for i := 0; i < n; i++ {
++		want["gauge"][i] = float64(1000+r.Intn(500)) / 100
++		if i%40 == 0 {
++			want["rare"][i] = r.Float64() * 1e6
++		} else {
++			want["rare"][i] = want["rare"][i-1]
++		}
++	}
++
++	for _, enabled := range []bool{false, true} {
++		t.Run(fmt.Sprintf("enabled=%v", enabled), func(t *testing.T) {
++			opts := DefaultOptions()
++			opts.FloatChunkEncoding = chunkenc.EncXOR2
++			opts.EnableALPSelector = enabled
++			db := newTestDB(t, withOpts(opts))
++
++			app := db.Appender(context.Background())
++			for name, vs := range want {
++				lbls := labels.FromStrings("__name__", name)
++				for i, v := range vs {
++					_, err := app.Append(0, lbls, int64(i)*interval, v)
++					require.NoError(t, err)
++				}
++			}
++			require.NoError(t, app.Commit())
++			require.NoError(t, db.CompactHead(NewRangeHead(db.Head(), 0, n*interval)))
++			require.NotEmpty(t, db.Blocks())
++
++			// Encodings written to the blocks, per series.
++			cq, err := db.ChunkQuerier(math.MinInt64, math.MaxInt64)
++			require.NoError(t, err)
++			defer cq.Close()
++			encodings := map[string]map[chunkenc.Encoding]int{}
++			css := cq.Select(context.Background(), false, nil, labels.MustNewMatcher(labels.MatchRegexp, "__name__", ".+"))
++			for css.Next() {
++				s := css.At()
++				name := s.Labels().Get("__name__")
++				encodings[name] = map[chunkenc.Encoding]int{}
++				it := s.Iterator(nil)
++				for it.Next() {
++					encodings[name][it.At().Chunk.Encoding()]++
++				}
++				require.NoError(t, it.Err())
++			}
++			require.NoError(t, css.Err())
++			if enabled {
++				require.Zero(t, encodings["gauge"][chunkenc.EncXOR2])
++				require.Positive(t, encodings["gauge"][chunkenc.EncALP])
++			} else {
++				require.Zero(t, encodings["gauge"][chunkenc.EncALP])
++			}
++			require.Zero(t, encodings["rare"][chunkenc.EncALP])
++			require.Positive(t, encodings["rare"][chunkenc.EncXOR2])
++
++			// Queries return the appended samples, bit for bit.
++			q, err := db.Querier(math.MinInt64, math.MaxInt64)
++			require.NoError(t, err)
++			defer q.Close()
++			ss := q.Select(context.Background(), false, nil, labels.MustNewMatcher(labels.MatchRegexp, "__name__", ".+"))
++			for ss.Next() {
++				s := ss.At()
++				vs := want[s.Labels().Get("__name__")]
++				it := s.Iterator(nil)
++				i := 0
++				for it.Next() == chunkenc.ValFloat {
++					ts, v := it.At()
++					require.Equal(t, int64(i)*interval, ts)
++					require.Equal(t, math.Float64bits(vs[i]), math.Float64bits(v))
++					i++
++				}
++				require.NoError(t, it.Err())
++				require.Equal(t, n, i)
++			}
++			require.NoError(t, ss.Err())
++
++			m := db.compactor.(*LeveledCompactor).metrics
++			before := prom_testutil.ToFloat64(m.ALPSelectorBytesBefore)
++			after := prom_testutil.ToFloat64(m.ALPSelectorBytesAfter)
++			if enabled {
++				require.Positive(t, before)
++				require.Less(t, after, before)
++			} else {
++				require.Zero(t, before)
++			}
++		})
++	}
++}
+diff --git a/tsdb/chunkenc/alp.go b/tsdb/chunkenc/alp.go
+new file mode 100644
+index 0000000..ab6773e
+--- /dev/null
++++ b/tsdb/chunkenc/alp.go
+@@ -0,0 +1,341 @@
++// Copyright The Prometheus Authors
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++// http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++package chunkenc
++
++import (
++	"encoding/binary"
++	"errors"
++	"fmt"
++	"math"
++	"slices"
++	"sync"
++
++	"github.com/prometheus/prometheus/model/histogram"
++)
++
++// ALPChunk holds float samples whose values are encoded with ALP (Afroozeh,
++// Kuffo and Boncz, SIGMOD 2024) and whose timestamps use the delta-of-delta
++// scheme of XORChunk.
++//
++// Layout: 2 bytes with the number of samples (big endian), then the timestamp
++// bitstream, then the ALP value bitstream.
++//
++// ALP needs the whole chunk at once, so an ALPChunk is immutable. The
++// compactor creates ALP chunks from complete XOR or XOR2 chunks with
++// ReencodeALP, and Appender returns an error.
++type ALPChunk struct {
++	b []byte
++}
++
++// ErrALPImmutable is returned by ALPChunk.Appender.
++var ErrALPImmutable = errors.New("ALP chunks are immutable")
++
++// MaxALPSamples is the largest number of samples in an ALP chunk. The value
++// encoding stores the number of exceptions and each exception position in
++// 8 bits. A head with the default target of 120 samples per chunk cuts chunks
++// of at most 240 samples; larger chunks stay in their head encoding.
++const MaxALPSamples = 255
++
++// EncodeALP appends to dst an ALP chunk holding the given samples and returns
++// the extended slice. It panics if there are more than MaxALPSamples samples.
++func EncodeALP(dst []byte, ts []int64, vs []float64) []byte {
++	b, _ := encodeALP(dst, ts, vs, nil)
++	return b
++}
++
++// encodeALP is EncodeALP that also returns the number of bits written and,
++// when orig is not nil, adds to it the extra bits of the original ALP layout.
++func encodeALP(dst []byte, ts []int64, vs []float64, orig *int) ([]byte, uint) {
++	if len(ts) > MaxALPSamples {
++		panic("chunkenc: too many samples for an ALP chunk")
++	}
++	w := alpBitWriter{}
++	w.reset(dst)
++	w.writeBits(uint64(len(ts)), 16)
++	alpEncodeTimestamps(&w, ts)
++	alpValues{Orig: orig}.encodeValues(&w, vs)
++	return w.bytes(), w.bits()
++}
++
++// ALPSizes returns the size in bytes of the ALP chunk for the given samples
++// and the size the same chunk would have with the original ALP layout of
++// Afroozeh et al. (a 13-byte header and 16-bit exception positions for each
++// ALP vector; ALP_rd vectors are counted as they are). Experiment tools use it
++// to separate the effect of the compact header from the effect of ALP. ok is
++// false when the samples do not fit in an ALP chunk.
++func ALPSizes(ts []int64, vs []float64) (compact, original int, ok bool) {
++	if len(ts) == 0 || len(ts) > MaxALPSamples {
++		return 0, 0, false
++	}
++	extra := 0
++	b, bits := encodeALP(nil, ts, vs, &extra)
++	return len(b), int((bits + uint(extra) + 7) / 8), true
++}
++
++// alpCheckPool holds iterators that ReencodeALP uses to decode the chunks it
++// creates.
++var alpCheckPool = sync.Pool{New: func() any { return &alpIterator{} }}
++
++// alpRoundTrips reports whether the ALP chunk in b decodes to exactly ts and vs,
++// comparing the bits of every value.
++func alpRoundTrips(b []byte, ts []int64, vs []float64) bool {
++	it := alpCheckPool.Get().(*alpIterator)
++	defer alpCheckPool.Put(it)
++	it.reset(b)
++	if it.err != nil || len(it.ts) != len(ts) || len(it.vs) != len(vs) {
++		return false
++	}
++	for i := range ts {
++		if it.ts[i] != ts[i] || math.Float64bits(it.vs[i]) != math.Float64bits(vs[i]) {
++			return false
++		}
++	}
++	return true
++}
++
++// ReencodeALP returns an ALP chunk with the same samples as c when that chunk
++// is smaller than c. Otherwise it returns c unchanged. Only complete XOR and
++// XOR2 chunks without start timestamps and with at most MaxALPSamples samples
++// are re-encoded, because ALPChunk does not store start timestamps. Before it
++// replaces c, ReencodeALP decodes the new chunk and keeps c if any sample
++// differs, so a defect in the encoder cannot lose data. The second result
++// reports whether c was replaced.
++func ReencodeALP(c Chunk, ts []int64, vs []float64) (Chunk, bool, []int64, []float64) {
++	if e := c.Encoding(); e != EncXOR && e != EncXOR2 {
++		return c, false, ts, vs
++	}
++	ts, vs = ts[:0], vs[:0]
++	it := c.Iterator(nil)
++	for it.Next() == ValFloat {
++		if it.AtST() != 0 {
++			return c, false, ts, vs
++		}
++		t, v := it.At()
++		ts = append(ts, t)
++		vs = append(vs, v)
++	}
++	if it.Err() != nil || len(ts) == 0 || len(ts) > MaxALPSamples {
++		return c, false, ts, vs
++	}
++	b := EncodeALP(nil, ts, vs)
++	if len(b) >= len(c.Bytes()) || !alpRoundTrips(b, ts, vs) {
++		return c, false, ts, vs
++	}
++	return &ALPChunk{b: b}, true, ts, vs
++}
++
++// Encoding returns the encoding type.
++func (*ALPChunk) Encoding() Encoding { return EncALP }
++
++// Bytes returns the underlying byte slice of the chunk.
++func (c *ALPChunk) Bytes() []byte { return c.b }
++
++// NumSamples returns the number of samples in the chunk.
++func (c *ALPChunk) NumSamples() int {
++	if len(c.b) < 2 {
++		return 0
++	}
++	return int(binary.BigEndian.Uint16(c.b))
++}
++
++// Compact implements the Chunk interface. ALP chunks are already compact.
++func (*ALPChunk) Compact() {}
++
++// Reset resets the chunk given stream.
++func (c *ALPChunk) Reset(stream []byte) { c.b = stream }
++
++// Appender returns ErrALPImmutable, because ALP chunks cannot grow.
++func (*ALPChunk) Appender() (Appender, error) { return nil, ErrALPImmutable }
++
++// Iterator returns an iterator over the chunk. It decodes the whole chunk at
++// once and reuses the buffers of it when it is an ALP iterator.
++func (c *ALPChunk) Iterator(it Iterator) Iterator {
++	a, ok := it.(*alpIterator)
++	if !ok {
++		a = &alpIterator{}
++	}
++	a.reset(c.b)
++	return a
++}
++
++type alpIterator struct {
++	ts  []int64
++	vs  []float64
++	i   int
++	err error
++}
++
++func (it *alpIterator) reset(b []byte) {
++	it.ts, it.vs, it.i, it.err = it.ts[:0], it.vs[:0], -1, nil
++	if len(b) == 0 {
++		return
++	}
++	r := alpBitReader{b: b}
++	n64, err := r.readBits(16)
++	if err != nil {
++		it.err = fmt.Errorf("ALP chunk header: %w", err)
++		return
++	}
++	n := int(n64)
++	it.ts, it.vs = slices.Grow(it.ts, n), slices.Grow(it.vs, n)
++	if it.ts, err = alpDecodeTimestamps(&r, n, it.ts); err != nil {
++		it.err = fmt.Errorf("ALP chunk timestamps: %w", err)
++		return
++	}
++	if it.vs, err = (alpValues{}).decodeValues(&r, n, it.vs); err != nil {
++		it.err = fmt.Errorf("ALP chunk values: %w", err)
++	}
++}
++
++func (it *alpIterator) Next() ValueType {
++	if it.err != nil || it.i+1 >= len(it.ts) {
++		it.i = len(it.ts)
++		return ValNone
++	}
++	it.i++
++	return ValFloat
++}
++
++func (it *alpIterator) Seek(t int64) ValueType {
++	if it.err != nil {
++		return ValNone
++	}
++	for it.i < 0 || (it.i < len(it.ts) && it.ts[it.i] < t) {
++		if it.Next() == ValNone {
++			return ValNone
++		}
++	}
++	if it.i >= len(it.ts) {
++		return ValNone
++	}
++	return ValFloat
++}
++
++func (it *alpIterator) At() (int64, float64) { return it.ts[it.i], it.vs[it.i] }
++
++func (*alpIterator) AtHistogram(*histogram.Histogram) (int64, *histogram.Histogram) {
++	panic("cannot call alpIterator.AtHistogram")
++}
++
++func (*alpIterator) AtFloatHistogram(*histogram.FloatHistogram) (int64, *histogram.FloatHistogram) {
++	panic("cannot call alpIterator.AtFloatHistogram")
++}
++
++func (it *alpIterator) AtT() int64 { return it.ts[it.i] }
++
++func (*alpIterator) AtST() int64 { return 0 }
++
++func (it *alpIterator) Err() error { return it.err }
++
++// alpEncodeTimestamps writes the timestamps with the scheme of xorAppender:
++// a varint for the first timestamp, a uvarint for the first delta and
++// delta-of-delta with the prefixes 0, 10, 110, 1110 and 1111.
++func alpEncodeTimestamps(w *alpBitWriter, ts []int64) {
++	var buf [binary.MaxVarintLen64]byte
++	var tDelta int64
++	for i, t := range ts {
++		switch i {
++		case 0:
++			for _, c := range buf[:binary.PutVarint(buf[:], t)] {
++				w.writeByte(c)
++			}
++		case 1:
++			tDelta = t - ts[0]
++			for _, c := range buf[:binary.PutUvarint(buf[:], uint64(tDelta))] {
++				w.writeByte(c)
++			}
++		default:
++			d := t - ts[i-1]
++			dod := d - tDelta
++			tDelta = d
++			switch {
++			case dod == 0:
++				w.writeBit(false)
++			case bitRange(dod, 14):
++				w.writeBits(0b10, 2)
++				w.writeBits(uint64(dod), 14)
++			case bitRange(dod, 17):
++				w.writeBits(0b110, 3)
++				w.writeBits(uint64(dod), 17)
++			case bitRange(dod, 20):
++				w.writeBits(0b1110, 4)
++				w.writeBits(uint64(dod), 20)
++			default:
++				w.writeBits(0b1111, 4)
++				w.writeBits(uint64(dod), 64)
++			}
++		}
++	}
++}
++
++func alpReadSigned(r *alpBitReader, sz int) (int64, error) {
++	u, err := r.readBits(sz)
++	if err != nil {
++		return 0, err
++	}
++	if sz == 64 {
++		return int64(u), nil
++	}
++	if u > 1<<(sz-1) {
++		return int64(u) - 1<<sz, nil
++	}
++	return int64(u), nil
++}
++
++func alpDecodeTimestamps(r *alpBitReader, n int, ts []int64) ([]int64, error) {
++	var t, tDelta int64
++	sizes := [5]int{0, 14, 17, 20, 64}
++	for i := 0; i < n; i++ {
++		switch i {
++		case 0:
++			u, err := readUvarintBits(r)
++			if err != nil {
++				return nil, err
++			}
++			t = int64(u >> 1)
++			if u&1 != 0 {
++				t = ^t
++			}
++		case 1:
++			v, err := readUvarintBits(r)
++			if err != nil {
++				return nil, err
++			}
++			tDelta = int64(v)
++			t += tDelta
++		default:
++			prefix := 0
++			for prefix < 4 {
++				bit, err := r.readBit()
++				if err != nil {
++					return nil, err
++				}
++				if !bit {
++					break
++				}
++				prefix++
++			}
++			if sz := sizes[prefix]; sz > 0 {
++				dod, err := alpReadSigned(r, sz)
++				if err != nil {
++					return nil, err
++				}
++				tDelta += dod
++			}
++			t += tDelta
++		}
++		ts = append(ts, t)
++	}
++	return ts, nil
++}
+diff --git a/tsdb/chunkenc/alp_codec.go b/tsdb/chunkenc/alp_codec.go
+new file mode 100644
+index 0000000..d66c18f
+--- /dev/null
++++ b/tsdb/chunkenc/alp_codec.go
+@@ -0,0 +1,575 @@
++// Copyright The Prometheus Authors
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++// http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++// The ALP encoder and decoder in this file are a Go port of the reference
++// implementation by the ALP authors (github.com/cwida/ALP), which carries the
++// following license:
++//
++// MIT License
++//
++// Copyright (c) 2023 CWI, Azim Afroozeh,  Leonardo Xavier Kuffo Rivero
++//
++// Permission is hereby granted, free of charge, to any person obtaining a copy
++// of this software and associated documentation files (the "Software"), to deal
++// in the Software without restriction, including without limitation the rights
++// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
++// copies of the Software, and to permit persons to whom the Software is
++// furnished to do so, subject to the following conditions:
++//
++// The above copyright notice and this permission notice shall be included in all
++// copies or substantial portions of the Software.
++//
++// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
++// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
++// SOFTWARE.
++
++package chunkenc
++
++import (
++	"encoding/binary"
++	"errors"
++	"math"
++	"math/bits"
++	"slices"
++	"sort"
++)
++
++var errALPEOF = errors.New("end of bitstream")
++
++// alpBitWriter writes bits from the most to the least significant, in the same
++// order as the Prometheus bstream and the authors' OutputBitStream.
++type alpBitWriter struct {
++	b []byte
++	n uint // bits written
++}
++
++func (w *alpBitWriter) reset(buf []byte) { w.b = buf[:0]; w.n = 0 }
++
++func (w *alpBitWriter) writeBit(bit bool) {
++	if w.n%8 == 0 {
++		w.b = append(w.b, 0)
++	}
++	if bit {
++		w.b[len(w.b)-1] |= 1 << (7 - w.n%8)
++	}
++	w.n++
++}
++
++// writeBits writes the nbits least significant bits of u (nbits <= 64).
++func (w *alpBitWriter) writeBits(u uint64, nbits int) {
++	if nbits <= 0 {
++		return
++	}
++	if nbits < 64 {
++		u &= (1 << uint(nbits)) - 1
++	}
++	for nbits > 0 {
++		if w.n%8 == 0 {
++			w.b = append(w.b, 0)
++		}
++		free := int(8 - w.n%8) // free bits in the last byte
++		take := free
++		if nbits < take {
++			take = nbits
++		}
++		chunk := byte(u >> uint(nbits-take) & (1<<uint(take) - 1))
++		w.b[len(w.b)-1] |= chunk << uint(free-take)
++		w.n += uint(take)
++		nbits -= take
++	}
++}
++
++func (w *alpBitWriter) writeByte(c byte) { w.writeBits(uint64(c), 8) }
++
++func (w *alpBitWriter) bits() uint    { return w.n }
++func (w *alpBitWriter) bytes() []byte { return w.b }
++
++type alpBitReader struct {
++	b   []byte
++	pos uint
++}
++
++func (r *alpBitReader) readBit() (bool, error) {
++	if r.pos >= uint(len(r.b))*8 {
++		return false, errALPEOF
++	}
++	bit := r.b[r.pos/8]&(1<<(7-r.pos%8)) != 0
++	r.pos++
++	return bit, nil
++}
++
++func (r *alpBitReader) readBits(nbits int) (uint64, error) {
++	if nbits == 0 {
++		return 0, nil
++	}
++	if r.pos+uint(nbits) > uint(len(r.b))*8 {
++		return 0, errALPEOF
++	}
++	if nbits > 56 {
++		hi, _ := r.readBits(32)
++		lo, _ := r.readBits(nbits - 32)
++		return hi<<uint(nbits-32) | lo, nil
++	}
++	// Load the 8 bytes that start at the current byte and take nbits from
++	// them. 56 bits always fit after a shift of at most 7.
++	off := r.pos / 8
++	var w uint64
++	if off+8 <= uint(len(r.b)) {
++		w = binary.BigEndian.Uint64(r.b[off:])
++	} else {
++		for i := uint(0); i < 8; i++ {
++			w <<= 8
++			if off+i < uint(len(r.b)) {
++				w |= uint64(r.b[off+i])
++			}
++		}
++	}
++	u := w << (r.pos % 8) >> uint(64-nbits)
++	r.pos += uint(nbits)
++	return u, nil
++}
++
++func (r *alpBitReader) readByte() (byte, error) {
++	u, err := r.readBits(8)
++	return byte(u), err
++}
++
++// ReadByte lets binary.ReadUvarint/ReadVarint read from the bitstream.
++func (r *alpBitReader) ReadByte() (byte, error) { return r.readByte() }
++
++func clz(x uint64) int { return bits.LeadingZeros64(x) }
++func ctz(x uint64) int { return bits.TrailingZeros64(x) }
++
++// ALP: a port of the ALP and ALP_rd schemes from include/alp/{encoder,decoder,rd,
++// constants,config}.hpp (github.com/cwida/ALP, branch main, read on 2026-11-25).
++//
++// The original ALP works on vectors of 1024 values and row groups of 100
++// vectors: the first sampling level picks up to 5 (e, f) combinations per row
++// group, and the second level picks the best of them for each vector. In the
++// Prometheus chunk (up to 240 values, usually 120) the chunk plays the role of
++// both the vector and the row group: the first-level search (all combinations
++// with MAX_EXPONENT = 18, with the original's estimated-size criterion and tie
++// break) runs on a sample of the chunk, with the second-level step.
++// If the estimated size exceeds 48 bits per value (RD_SIZE_THRESHOLD_LIMIT),
++// the chunk uses ALP_rd, as in the original.
++//
++// Format adaptations to the small chunk (all of them favor ALP):
++//   - header: 1 scheme bit; ALP: e and f in 5 bits each, width in 7 bits,
++//     FOR base as a zigzag varint, number of exceptions in 8 bits;
++//   - exception position in 8 bits (the original uses 16, for 1024-value vectors).
++//   - ALP_rd: right width in 7 bits, left width in 2, dictionary size in 3,
++//     16-bit entries, exceptions of 16 + 8 bits.
++
++// alpValues: RD counts the chunks that fell into ALP_rd. Orig, when not nil, adds the
++// extra bits that the original ALP layout would spend on each ALP vector: a
++// 13-byte header (exponent, factor and width in 1 byte each, base in 8 bytes and
++// number of exceptions in 2 bytes) and 16-bit exception positions.
++type alpValues struct {
++	RD   *int
++	Orig *int
++}
++
++const (
++	alpMaxExponent     = 18
++	alpSamplesPerVec   = 32
++	alpRDThresholdBits = 48
++	alpExceptionBits   = 64 + 8
++	alpCuttingLimit    = 16
++	alpMaxRDDict       = 8
++	alpEncUpper        = 9223372036854774784.0
++	alpEncLower        = -9223372036854774784.0
++	alpMagic           = 6755399441055744.0 // 0x0018000000000000, 2^52 + 2^51
++)
++
++var alpExp = [...]float64{1.0, 10.0, 100.0, 1000.0, 10000.0, 100000.0, 1000000.0, 10000000.0,
++	100000000.0, 1000000000.0, 10000000000.0, 100000000000.0, 1000000000000.0, 10000000000000.0,
++	100000000000000.0, 1000000000000000.0, 10000000000000000.0, 100000000000000000.0,
++	1000000000000000000.0, 10000000000000000000.0, 100000000000000000000.0}
++
++var alpFrac = [...]float64{1.0, 0.1, 0.01, 0.001, 0.0001, 0.00001, 0.000001, 0.0000001,
++	0.00000001, 0.000000001, 0.0000000001, 0.00000000001, 0.000000000001, 0.0000000000001,
++	0.00000000000001, 0.000000000000001, 0.0000000000000001, 0.00000000000000001,
++	0.000000000000000001, 0.0000000000000000001, 0.00000000000000000001}
++
++var alpFact = [...]int64{1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000,
++	1000000000, 10000000000, 100000000000, 1000000000000, 10000000000000, 100000000000000,
++	1000000000000000, 10000000000000000, 100000000000000000, 1000000000000000000}
++
++func alpImpossible(n float64) bool {
++	return math.IsNaN(n) || math.IsInf(n, 0) || n > alpEncUpper || n < alpEncLower ||
++		(n == 0 && math.Signbit(n))
++}
++
++// alpEncode(v, e, f) = v * EXP_ARR[e] * FRAC_ARR[f] and alpDecode(d, e, f) =
++// d * FACT_ARR[f] * FRAC_ARR[e], like encode_value and decode_value in the
++// original (where the signature is (value, factor, exponent)).
++// The explicit float64(...) conversions stop the Go compiler from fusing the
++// multiplication and addition into an FMA, which would change the original rounding.
++func alpEncode(v float64, e, f int) int64 {
++	tmp := float64(float64(v*alpExp[e]) * alpFrac[f])
++	if alpImpossible(tmp) {
++		return int64(alpEncUpper)
++	}
++	tmp = float64(tmp+alpMagic) - alpMagic
++	return int64(tmp)
++}
++
++func alpDecode(d int64, e, f int) float64 {
++	return float64(float64(d*alpFact[f]) * alpFrac[e])
++}
++
++func alpBitsFor(maxv, minv int64) int {
++	return 64 - bits.LeadingZeros64(uint64(maxv)-uint64(minv))
++}
++
++// alpChoose returns the best (e, f) combination and the estimated size in bits
++// per value of the sample, following find_top_k_combinations.
++func alpChoose(vs []float64) (bestE, bestF int, estPerValue float64) {
++	step := len(vs) / alpSamplesPerVec // integer division, as in the original
++	if step < 1 {
++		step = 1
++	}
++	var smp []float64
++	for i := 0; i < len(vs); i += step {
++		smp = append(smp, vs[i])
++	}
++	n := len(smp)
++	best := uint64(n*(64+16) + n*64) // the original's worst case
++	foundE, foundF := 0, 0
++	for e := alpMaxExponent; e >= 0; e-- {
++		for f := e; f >= 0; f-- {
++			exc, ok := 0, 0
++			maxv, minv := int64(math.MinInt64), int64(math.MaxInt64)
++			for _, v := range smp {
++				d := alpEncode(v, e, f)
++				if alpDecode(d, e, f) == v {
++					ok++
++					if d > maxv {
++						maxv = d
++					}
++					if d < minv {
++						minv = d
++					}
++				} else {
++					exc++
++				}
++			}
++			if ok < 2 && n >= 2 {
++				continue
++			}
++			if ok == 0 {
++				continue
++			}
++			size := uint64(n*alpBitsFor(maxv, minv) + exc*(64+16))
++			if size < best || (size == best && foundE < e) || (size == best && foundE == e && foundF < f) {
++				best, foundE, foundF = size, e, f
++			}
++		}
++	}
++	return foundE, foundF, float64(best) / float64(n)
++}
++
++func zigzag(x int64) uint64   { return uint64(x<<1) ^ uint64(x>>63) }
++func unzigzag(u uint64) int64 { return int64(u>>1) ^ -int64(u&1) }
++
++func writeUvarintBits(w *alpBitWriter, u uint64) {
++	for u >= 0x80 {
++		w.writeByte(byte(u) | 0x80)
++		u >>= 7
++	}
++	w.writeByte(byte(u))
++}
++
++func readUvarintBits(r *alpBitReader) (uint64, error) {
++	var u uint64
++	var s uint
++	for {
++		c, err := r.readByte()
++		if err != nil {
++			return 0, err
++		}
++		u |= uint64(c&0x7f) << s
++		if c < 0x80 {
++			return u, nil
++		}
++		s += 7
++	}
++}
++
++func (a alpValues) encodeValues(w *alpBitWriter, vs []float64) {
++	n := len(vs)
++	if n == 0 {
++		return
++	}
++	e, f, est := alpChoose(vs)
++	if est >= alpRDThresholdBits {
++		if a.RD != nil {
++			*a.RD++
++		}
++		w.writeBit(true)
++		alpRDEncode(w, vs)
++		return
++	}
++	enc := make([]int64, n)
++	var excPos []int
++	firstOK := int64(0)
++	haveOK := false
++	for i, v := range vs {
++		d := alpEncode(v, e, f)
++		if alpDecode(d, e, f) == v && !alpImpossible(v) {
++			enc[i] = d
++			if !haveOK {
++				firstOK, haveOK = d, true
++			}
++		} else {
++			excPos = append(excPos, i)
++		}
++	}
++	for _, p := range excPos {
++		enc[p] = firstOK
++	}
++	minv, maxv := enc[0], enc[0]
++	for _, d := range enc {
++		if d < minv {
++			minv = d
++		}
++		if d > maxv {
++			maxv = d
++		}
++	}
++	bw := alpBitsFor(maxv, minv)
++	if a.Orig != nil {
++		base := 0
++		for u := zigzag(minv); ; u >>= 7 {
++			base++
++			if u < 0x80 {
++				break
++			}
++		}
++		*a.Orig += 13*8 - (1 + 5 + 5 + 7 + 8*base + 8) + 8*len(excPos)
++	}
++	w.writeBit(false)
++	w.writeBits(uint64(e), 5)
++	w.writeBits(uint64(f), 5)
++	w.writeBits(uint64(bw), 7)
++	writeUvarintBits(w, zigzag(minv))
++	w.writeBits(uint64(len(excPos)), 8)
++	for _, d := range enc {
++		w.writeBits(uint64(d-minv), bw)
++	}
++	for _, p := range excPos {
++		w.writeBits(math.Float64bits(vs[p]), 64)
++		w.writeBits(uint64(p), 8)
++	}
++}
++
++func (alpValues) decodeValues(r *alpBitReader, n int, vs []float64) ([]float64, error) {
++	if n == 0 {
++		return vs, nil
++	}
++	rd, err := r.readBit()
++	if err != nil {
++		return nil, err
++	}
++	if rd {
++		return alpRDDecode(r, n, vs)
++	}
++	e64, err := r.readBits(5)
++	if err != nil {
++		return nil, err
++	}
++	f64, err := r.readBits(5)
++	if err != nil {
++		return nil, err
++	}
++	bw64, err := r.readBits(7)
++	if err != nil {
++		return nil, err
++	}
++	zb, err := readUvarintBits(r)
++	if err != nil {
++		return nil, err
++	}
++	nexc, err := r.readBits(8)
++	if err != nil {
++		return nil, err
++	}
++	e, f, bw, base := int(e64), int(f64), int(bw64), unzigzag(zb)
++	start := len(vs)
++	for i := 0; i < n; i++ {
++		u, err := r.readBits(bw)
++		if err != nil {
++			return nil, err
++		}
++		vs = append(vs, alpDecode(base+int64(u), e, f))
++	}
++	for i := 0; i < int(nexc); i++ {
++		u, err := r.readBits(64)
++		if err != nil {
++			return nil, err
++		}
++		p, err := r.readBits(8)
++		if err != nil {
++			return nil, err
++		}
++		vs[start+int(p)] = math.Float64frombits(u)
++	}
++	return vs, nil
++}
++
++// alpRD follows rd_encoder: it splits the bits into a left part (up to 16 bits,
++// dictionary-encoded with up to 8 entries) and a right part (bit-packed).
++func alpRDEncode(w *alpBitWriter, vs []float64) {
++	n := len(vs)
++	in := make([]uint64, n)
++	for i, v := range vs {
++		in[i] = math.Float64bits(v)
++	}
++	type rep struct {
++		count int
++		key   uint64
++	}
++	build := func(rightBW int) (est float64, dict []uint64, leftBW int) {
++		h := map[uint64]int{}
++		for _, u := range in {
++			h[u>>uint(rightBW)]++
++		}
++		reps := make([]rep, 0, len(h))
++		for k, c := range h {
++			reps = append(reps, rep{c, k})
++		}
++		sort.Slice(reps, func(i, j int) bool {
++			if reps[i].count != reps[j].count {
++				return reps[i].count > reps[j].count
++			}
++			return reps[i].key < reps[j].key // deterministic tie break
++		})
++		exc := 0
++		for i := alpMaxRDDict; i < len(reps); i++ {
++			exc += reps[i].count
++		}
++		size := len(reps)
++		if size > alpMaxRDDict {
++			size = alpMaxRDDict
++		}
++		leftBW = int(math.Ceil(math.Log2(float64(size))))
++		if leftBW < 1 {
++			leftBW = 1
++		}
++		for i := 0; i < size; i++ {
++			dict = append(dict, reps[i].key)
++		}
++		est = float64(rightBW+leftBW) + float64(exc*(16+16))/float64(n)
++		return est, dict, leftBW
++	}
++	bestBW, bestEst := 0, math.MaxFloat64
++	for i := 1; i <= alpCuttingLimit; i++ {
++		est, _, _ := build(64 - i)
++		if est < bestEst {
++			bestBW, bestEst = 64-i, est
++		}
++	}
++	_, dict, leftBW := build(bestBW)
++	idx := map[uint64]int{}
++	for i, k := range dict {
++		idx[k] = i
++	}
++	left := make([]int, n)
++	var excPos []int
++	for i, u := range in {
++		k := u >> uint(bestBW)
++		if j, ok := idx[k]; ok {
++			left[i] = j
++		} else {
++			left[i] = 0
++			excPos = append(excPos, i)
++		}
++	}
++	w.writeBits(uint64(bestBW), 7)
++	w.writeBits(uint64(leftBW), 2)
++	w.writeBits(uint64(len(dict)-1), 3)
++	for _, k := range dict {
++		w.writeBits(k, 16)
++	}
++	w.writeBits(uint64(len(excPos)), 8)
++	for i := range in {
++		w.writeBits(uint64(left[i]), leftBW)
++	}
++	mask := uint64(1)<<uint(bestBW) - 1
++	for _, u := range in {
++		w.writeBits(u&mask, bestBW)
++	}
++	for _, p := range excPos {
++		w.writeBits(in[p]>>uint(bestBW), 16)
++		w.writeBits(uint64(p), 8)
++	}
++}
++
++func alpRDDecode(r *alpBitReader, n int, vs []float64) ([]float64, error) {
++	rbw, err := r.readBits(7)
++	if err != nil {
++		return nil, err
++	}
++	lbw, err := r.readBits(2)
++	if err != nil {
++		return nil, err
++	}
++	ds, err := r.readBits(3)
++	if err != nil {
++		return nil, err
++	}
++	var dict [8]uint64
++	for i := 0; i <= int(ds); i++ {
++		if dict[i], err = r.readBits(16); err != nil {
++			return nil, err
++		}
++	}
++	nexc, err := r.readBits(8)
++	if err != nil {
++		return nil, err
++	}
++	start := len(vs)
++	vs = slices.Grow(vs, n)[:start+n]
++	out := vs[start:]
++	for i := range out {
++		j, err := r.readBits(int(lbw))
++		if err != nil {
++			return nil, err
++		}
++		out[i] = math.Float64frombits(dict[j&7] << rbw)
++	}
++	for i := range out {
++		u, err := r.readBits(int(rbw))
++		if err != nil {
++			return nil, err
++		}
++		out[i] = math.Float64frombits(math.Float64bits(out[i]) | u)
++	}
++	for i := 0; i < int(nexc); i++ {
++		l, err := r.readBits(16)
++		if err != nil {
++			return nil, err
++		}
++		p, err := r.readBits(8)
++		if err != nil {
++			return nil, err
++		}
++		u := math.Float64bits(out[p])
++		out[p] = math.Float64frombits(l<<rbw | u&(1<<rbw-1))
++	}
++	return vs, nil
++}
+diff --git a/tsdb/chunkenc/alp_test.go b/tsdb/chunkenc/alp_test.go
+new file mode 100644
+index 0000000..7ccd67f
+--- /dev/null
++++ b/tsdb/chunkenc/alp_test.go
+@@ -0,0 +1,217 @@
++// Copyright The Prometheus Authors
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++// http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++package chunkenc
++
++import (
++	"math"
++	"math/rand"
++	"testing"
++
++	"github.com/stretchr/testify/require"
++
++	"github.com/prometheus/prometheus/model/value"
++)
++
++func TestALPChunk(t *testing.T) {
++	r := rand.New(rand.NewSource(17))
++	cases := []struct {
++		name string
++		gen  func(i int) float64
++		// jitter is the maximum scrape jitter in milliseconds.
++		jitter int64
++		// n is the number of samples; 0 means 120.
++		n int
++	}{
++		{name: "constant", gen: func(int) float64 { return 1 }},
++		{name: "counter", gen: func(i int) float64 { return float64(1e9 + i*1500 + r.Intn(100)) }},
++		{name: "decimal gauge", gen: func(int) float64 { return math.Round(r.Float64()*10000) / 100 }, jitter: 2},
++		{name: "real gauge", gen: func(int) float64 { return r.Float64() * 3.7 }},
++		{name: "large jitter", gen: func(i int) float64 { return float64(i) }, jitter: 9000},
++		{name: "special values", gen: func(i int) float64 {
++			switch i % 6 {
++			case 0:
++				return math.NaN()
++			case 1:
++				return math.Float64frombits(value.StaleNaN)
++			case 2:
++				return math.Inf(1)
++			case 3:
++				return math.Copysign(0, -1)
++			case 4:
++				return math.MaxFloat64
++			}
++			return 0.1
++		}},
++		// A head cuts chunks of up to twice the target of 120 samples, and a
++		// series that disappears ends with a stale marker. Positions above 255
++		// would not fit the 8-bit exception positions, so 255 is the limit.
++		{name: "240 samples ending stale", n: 240, gen: func(i int) float64 {
++			if i == 239 {
++				return math.Float64frombits(value.StaleNaN)
++			}
++			return math.Round(r.Float64()*10000) / 100
++		}},
++		{name: "255 samples ending stale", n: MaxALPSamples, gen: func(i int) float64 {
++			if i == MaxALPSamples-1 {
++				return math.Float64frombits(value.StaleNaN)
++			}
++			return float64(1e9 + i*1500)
++		}},
++	}
++	for _, tc := range cases {
++		t.Run(tc.name, func(t *testing.T) {
++			n := tc.n
++			if n == 0 {
++				n = 120
++			}
++			ts := make([]int64, n)
++			vs := make([]float64, n)
++			for i := range ts {
++				ts[i] = 1764093600000 + int64(i)*30000
++				if tc.jitter > 0 {
++					ts[i] += r.Int63n(tc.jitter)
++				}
++				vs[i] = tc.gen(i)
++			}
++			c, err := FromData(EncALP, EncodeALP(nil, ts, vs))
++			require.NoError(t, err)
++			require.Equal(t, len(ts), c.NumSamples())
++			_, err = c.Appender()
++			require.ErrorIs(t, err, ErrALPImmutable)
++
++			it := c.Iterator(nil)
++			for i := range ts {
++				require.Equal(t, ValFloat, it.Next())
++				gt, gv := it.At()
++				require.Equal(t, ts[i], gt)
++				require.Equal(t, math.Float64bits(vs[i]), math.Float64bits(gv))
++			}
++			require.Equal(t, ValNone, it.Next())
++			require.NoError(t, it.Err())
++
++			// Seek on a reused iterator.
++			it = c.Iterator(it)
++			require.Equal(t, ValFloat, it.Seek(ts[60]))
++			require.Equal(t, ts[60], it.AtT())
++			require.Equal(t, ValFloat, it.Seek(ts[10]))
++			require.Equal(t, ts[60], it.AtT())
++			require.Equal(t, ValNone, it.Seek(ts[n-1]+1))
++		})
++	}
++}
++
++func TestReencodeALP(t *testing.T) {
++	appendAll := func(c Chunk, ts []int64, vs []float64) Chunk {
++		app, err := c.Appender()
++		require.NoError(t, err)
++		for i := range ts {
++			app.Append(0, ts[i], vs[i])
++		}
++		return c
++	}
++	ts := make([]int64, 120)
++	for i := range ts {
++		ts[i] = 1764093600000 + int64(i)*30000
++	}
++
++	// Two-decimal gauge values: ALP is much smaller than XOR2.
++	gauge := make([]float64, len(ts))
++	for i := range gauge {
++		gauge[i] = float64(1000+(i*37)%500) / 100
++	}
++	for _, enc := range []Encoding{EncXOR, EncXOR2} {
++		orig, err := NewEmptyChunk(enc)
++		require.NoError(t, err)
++		appendAll(orig, ts, gauge)
++		got, replaced, _, _ := ReencodeALP(orig, nil, nil)
++		require.True(t, replaced, enc.String())
++		require.Equal(t, EncALP, got.Encoding())
++		require.Less(t, len(got.Bytes()), len(orig.Bytes()))
++		it := got.Iterator(nil)
++		for i := range ts {
++			require.Equal(t, ValFloat, it.Next())
++			gt, gv := it.At()
++			require.Equal(t, ts[i], gt)
++			require.Equal(t, gauge[i], gv)
++		}
++	}
++
++	// Values that repeat and change rarely to floats without a decimal origin:
++	// XOR2 spends 1 bit per repeat, while ALP falls back to ALP_rd for every value.
++	r := rand.New(rand.NewSource(17))
++	rare := make([]float64, len(ts))
++	for i := range rare {
++		if i%40 == 0 {
++			rare[i] = r.Float64() * 1e6
++		} else {
++			rare[i] = rare[i-1]
++		}
++	}
++	orig := appendAll(NewXOR2Chunk(), ts, rare)
++	got, replaced, _, _ := ReencodeALP(orig, nil, nil)
++	require.False(t, replaced)
++	require.Same(t, orig, got)
++
++	// Chunks with start timestamps are kept, because ALPChunk does not store them.
++	withST := NewXOR2Chunk()
++	app, err := withST.Appender()
++	require.NoError(t, err)
++	for i := range ts {
++		app.Append(ts[0]-1000, ts[i], gauge[i])
++	}
++	got, replaced, _, _ = ReencodeALP(withST, nil, nil)
++	require.False(t, replaced)
++	require.Same(t, withST, got)
++
++	// Chunks with more than MaxALPSamples samples are kept, because the
++	// exception positions would not fit in 8 bits. A head cuts chunks this
++	// long when --storage.tsdb.samples-per-chunk is above 127.
++	long := make([]int64, 300)
++	longV := make([]float64, len(long))
++	for i := range long {
++		long[i] = 1764093600000 + int64(i)*30000
++		longV[i] = float64(1000+(i*37)%500) / 100
++	}
++	longV[len(longV)-1] = math.Float64frombits(value.StaleNaN)
++	for _, enc := range []Encoding{EncXOR, EncXOR2} {
++		orig, err := NewEmptyChunk(enc)
++		require.NoError(t, err)
++		appendAll(orig, long, longV)
++		got, replaced, _, _ := ReencodeALP(orig, nil, nil)
++		require.False(t, replaced, enc.String())
++		require.Same(t, orig, got)
++	}
++	require.Panics(t, func() { EncodeALP(nil, long[:MaxALPSamples+1], longV[:MaxALPSamples+1]) })
++}
++
++func TestALPSizes(t *testing.T) {
++	ts := make([]int64, 120)
++	vs := make([]float64, len(ts))
++	for i := range ts {
++		ts[i] = 1764093600000 + int64(i)*30000
++		vs[i] = float64(1000+(i*37)%500) / 100
++	}
++	compact, original, ok := ALPSizes(ts, vs)
++	require.True(t, ok)
++	require.Equal(t, len(EncodeALP(nil, ts, vs)), compact)
++	// The original layout has a 13-byte header for each ALP vector, against
++	// at most 7 bytes in the compact one.
++	require.Greater(t, original, compact)
++
++	_, _, ok = ALPSizes(nil, nil)
++	require.False(t, ok)
++	long := make([]int64, MaxALPSamples+1)
++	_, _, ok = ALPSizes(long, make([]float64, len(long)))
++	require.False(t, ok)
++}

@@ -1,0 +1,13 @@
+[Unit]
+Description=Instance B: Prometheus 3.16.0 (official release), XOR2
+After=network-online.target
+
+[Service]
+User=prometheus
+Group=prometheus
+ExecStart=/opt/poi/v316/prometheus --config.file=/opt/poi/dev/dev.yml --storage.tsdb.path=/var/lib/prometheus-dev/v316 --storage.tsdb.retention.time=60d --web.listen-address=127.0.0.1:9091 --web.enable-remote-write-receiver
+Restart=on-failure
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

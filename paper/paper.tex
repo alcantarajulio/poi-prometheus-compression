@@ -1,0 +1,53 @@
+\documentclass[12pt]{article}
+
+\usepackage{sbc-template}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[brazil]{babel}
+\usepackage{graphicx,url,booktabs,amsmath}
+\usepackage[hidelinks]{hyperref}
+% Never break a URL right after "https:": the colon counts as a no-break character.
+\def\UrlBigBreaks{}
+\def\UrlNoBreaks{\do\(\do\[\do\{\do\<\do\:}
+
+\sloppy
+
+% Números gerados por scripts/analyze.py a partir de data/results/summary.json.
+\input{numbers}
+
+\newcommand{\code}[1]{\texttt{#1}}
+
+\title{Compressão de séries temporais no Prometheus:\\ reprodução do Gorilla e avaliação com métricas do LSD}
+
+\author{Julio Cesar da Silva Alcantara\inst{1}}
+
+\address{Unidade Acadêmica de Sistemas e Computação\\
+  Universidade Federal de Campina Grande (UFCG)\\
+  Campina Grande, PB, Brasil
+  \email{julio.cesar.silva.alcantara@ccc.ufcg.edu.br}
+}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+  \input{sections/abstract-en}
+\end{abstract}
+
+\begin{resumo}
+  \input{sections/abstract-pt}
+\end{resumo}
+
+\input{sections/introduction}
+\input{sections/background}
+\input{sections/methodology}
+\input{sections/results}
+\input{sections/prometheus}
+\input{sections/threats}
+\input{sections/conclusion}
+
+\bibliographystyle{sbc}
+\bibliography{references}
+
+\end{document}

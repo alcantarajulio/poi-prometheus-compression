@@ -1,0 +1,30 @@
+# Raw collected sample: Prometheus series from the LSD with all their labels.
+# It stays out of the repository. The aggregated results are in data/results/.
+data/sample/
+data/sample-24h/
+data/sample-cadvisor-aligned/
+data/sample-cadvisor-original/
+# TSDB blocks copied from the LSD production server (read-only copy).
+data/prod-blocks/
+*.log
+
+# Elf port: the authors' reference implementation declares no license (see NOTICE.md).
+go/codec/elf.go
+
+# Local material that is never published: drafts of issues, the preliminary
+# analysis from 2026-11-08 and the abandoned plan to scrape the production targets.
+drafts/
+
+# Production configuration read from the LSD server (internal host names), build
+# output and Terraform state.
+deploy/prod/
+deploy/dev/dist/
+deploy/terraform/.terraform/
+deploy/terraform/terraform.tfstate*
+deploy/terraform/tfplan
+
+# Python environment, caches and system files.
+.venv/
+__pycache__/
+*.pyc
+.DS_Store

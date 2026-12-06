@@ -1,0 +1,18 @@
+\section{Introdução}
+\label{sec:introducao}
+
+Cada amostra que um servidor Prometheus guarda tem um custo em disco, e é o formato dos chunks que determina quantos dias de histórico cabem no servidor. Esse formato vem do Gorilla, o banco de séries temporais em memória que o Facebook descreveu em 2015 \cite{gorilla}: o timestamp vai pelo delta-of-delta, o valor vai pelo XOR com o valor anterior, e nos dados de monitoramento do Facebook isso resultou em 1,37 byte por ponto. A codificação XOR dos chunks do Prometheus é uma variante desse esquema, e o cabeçalho do arquivo diz que o código veio da biblioteca go-tsz, de Damian Gryski.
+
+Desde 2022 saíram três propostas que dizem superar o Gorilla na compressão de valores: Chimp \cite{chimp}, Elf \cite{elf} e ALP \cite{alp}. Os autores as avaliaram com séries longas de clima, finanças e sensores, que se parecem pouco com métricas de servidor. Num servidor de monitoramento o mesmo valor se repete com frequência, contadores inteiros são armazenados como \code{float64} e cada chunk tem, na maior parte do tempo, até 120 amostras. Em 2026 o próprio Prometheus estabilizou uma codificação nova, a XOR2, e não encontrei avaliação publicada dela fora dos benchmarks do projeto.
+
+Neste trabalho reproduzo a codificação do Gorilla na forma que o Prometheus usa e a comparo com a XOR2 e com os três sucessores, usando métricas reais do Prometheus do Laboratório de Sistemas Distribuídos (LSD) da UFCG, que roda a versão 2.45 com \TsdbSeries{} séries. Como evolução, avalio um seletor que escolhe o codec de cada chunk: numa emulação, ele escolhe quando o chunk fecha, e dentro de um fork do Prometheus, na compactação de nível 1, quando o chunk vai para o disco. As questões de pesquisa, que chamo de QP1 a QP5, são cinco:
+
+\begin{enumerate}\renewcommand{\labelenumi}{QP\arabic{enumi}.}
+  \item A codificação do Gorilla, nas métricas do LSD, fica perto do 1,37 byte por ponto do artigo e do número que o próprio Prometheus registra?
+  \item Chimp, Elf e ALP continuam à frente do Gorilla em chunks de 120 amostras? Como a XOR2 se compara a eles?
+  \item O melhor codec muda com o tipo de série (contador ou gauge) e com o tipo de valor (constante, inteiro ou fracionário)?
+  \item Escolher o codec por chunk economiza espaço em relação à XOR2 sem deixar escrita e leitura lentas demais?
+  \item Quanto do custo dos timestamps vem de séries com timestamp próprio, como as do cAdvisor? Quanto disso desaparece com faixas de bits menores ou com \code{honor\_timestamps:\nobreakspace{}false}?
+\end{enumerate}
+
+A Seção~\ref{sec:fundamentacao} apresenta a fundamentação. A Seção~\ref{sec:metodologia} explica a coleta, as implementações e as medidas, e a Seção~\ref{sec:resultados} responde às questões com a emulação. Na Seção~\ref{sec:prometheus} implemento o seletor no banco de séries temporais do Prometheus, o TSDB, e o meço em blocos copiados do servidor. A Seção~\ref{sec:ameacas} reúne as ameaças à validade, e a Seção~\ref{sec:conclusao} resume as respostas. O código de medição, os scripts e os resultados por chunk estão em \href{https://github.com/alcantarajulio/poi-prometheus-compression}{\nolinkurl{github.com/alcantarajulio/poi-prometheus-compression}}. Não fazem parte do repositório as amostras brutas e os blocos, que vêm do servidor de produção, e o porte do Elf, já que o código de referência dos autores não declara licença.

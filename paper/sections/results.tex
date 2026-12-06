@@ -1,0 +1,121 @@
+\section{Resultados e discussão}
+\label{sec:resultados}
+
+O conjunto sorteado tem \NSeries{} séries com amostras na janela, de \NNomes{} nomes de métrica e \NJobs{} jobs, o que resulta em \NChunks{} chunks e \NAmostras{} amostras. Todos os números desta seção são somas sobre esse conjunto. Para as medidas principais calculei também um intervalo de confiança de 95\% por \emph{bootstrap}, reamostrando as séries com reposição mil vezes, já que a série é a unidade do sorteio, e tomando os percentis 2,5 e 97,5.
+
+\subsection{QP1: o Gorilla nas métricas do LSD}
+
+No conjunto sorteado, o XOR da versão 2.45 ocupa \BpaXor{} byte por amostra, com intervalo de \IcBpaXor{}. O servidor registra \TsdbBpa{} byte por amostra nos \TsdbChunksMi{} milhões de chunks que compactou nos últimos \TsdbDias{} dias, com \TsdbAmostrasChunk{} amostras por chunk, enquanto a emulação tem \AmostrasPorChunk{}. O valor do servidor está dentro do intervalo, e os três blocos inteiros da Seção~\ref{sec:prometheus}, com \BlBpaXor{} byte por amostra, também ficam perto dele. Como o codec é o próprio código do Prometheus, essa concordância não testa o XOR. Ela apenas indica, no agregado, que o corte em chunks e o sorteio são compatíveis com o que o servidor grava.
+
+O resultado fica abaixo do 1,37 byte por ponto do Gorilla \cite{gorilla}. Não rodei a variante original, com timestamps em segundos e faixas de 7, 9, 12 e 32 bits, então não sei quanto os milissegundos influenciam essa comparação. A diferença mais visível está nos valores: no LSD, \Repete{} dos valores repetem o anterior, ante 51\% nos dados do Facebook, e um valor repetido custa um bit nos dois casos.
+
+Dos bits do XOR, \XorFracVal{} vão para os valores, \XorFracTs{} para os timestamps e \XorFracCab{} para o cabeçalho de 2 bytes. A fatia dos timestamps chama atenção numa coleta periódica, em que quase todo delta-of-delta deveria ser zero e custar um bit. Uma parte dela é fixa, já que o primeiro timestamp e o primeiro intervalo de cada chunk somam cerca de \TsFixo{} dos bits de timestamp, com o primeiro intervalo estimado pela mediana do chunk; o resto vem dos delta-of-delta, dos quais \DodZero{} são zero, enquanto cada um dos outros custa 16 bits ou mais. No Gorilla, 96\% dos timestamps couberam em um bit, e a QP5 volta a essa diferença.
+
+\subsection{QP2: os sucessores e a XOR2}
+
+A Tabela~\ref{tab:codecs} compara os seis codecs. O ALP é o único sucessor que supera o XOR e fica \GdAlp{} abaixo da XOR2, com intervalo de \IcAlp{}; a XOR2 economiza \GxXorDois{} sobre o XOR, com intervalo de \IcXorDois{}. O Chimp, o Chimp128 e o Elf ocupam mais que o XOR.
+
+\begin{table}[ht]
+\centering
+\caption{Bytes por amostra de cada codec. As colunas ``vs.'' dão a redução de bytes em relação ao XOR e à XOR2, e valor negativo quer dizer mais bytes. ``Geo XOR2'' é a redução em média geométrica por chunk em relação à XOR2. ``Mediana'' é a mediana dos bytes por amostra de cada chunk. Escrita e leitura em nanossegundos por amostra. XOR2c é a variante da XOR2 descrita no fim desta subseção.}
+\label{tab:codecs}
+\small
+\setlength{\tabcolsep}{4pt}
+\input{tables/codecs}
+\end{table}
+
+A maior parte dessas perdas vem do custo de um valor repetido: o Gorilla grava um bit para ele, o Chimp grava dois, o Elf três ou quatro (um ou dois de marcação do apagamento e dois do XOR) e o Chimp128 nove (a marcação e o índice do valor anterior). No LSD, onde \Repete{} dos valores repetem o anterior, esses bits a mais incidem sobre quase toda amostra. O Elf compensa uma parte nos chunks fracionários, onde ocupa \ClFracElf{} bytes por amostra, ante \ClFracXor{} no XOR, mas é inferior nos inteiros (\ClIntElf{} contra \ClIntXor{}). O Chimp fica perto do XOR nos fracionários (\ClFracChimp{}) e também perde nos inteiros (\ClIntChimp{}). Usei o Chimp e o Elf nos formatos originais; um bit para o valor repetido, como o da XOR2, poderia eliminar boa parte dessa perda, mas não testei essa variante. Como o ALP ganhou um cabeçalho adaptado ao chunk (Tabela~\ref{tab:adaptacoes}), a comparação entre os sucessores favorece o ALP. Com o cabeçalho original, o ALP fica apenas \AlpOrigGd{} abaixo da XOR2.
+
+A XOR2 supera o XOR por pouco em bytes, mas ganha \GeoXorDoisXor{} em média geométrica por chunk, e as duas medidas divergem porque o resultado depende do tamanho do chunk. Nos chunks com menos de 120 bytes no XOR, que são \TamPeqFrac{} do total, a XOR2 ocupa \TamPeqXorDois{} menos, pois num chunk constante ela grava um bit por amostra para timestamp e valor juntos, onde o XOR grava dois. Já nos chunks entre 120 e 500 bytes, que são \TamMedFrac{} do total e têm mais peso na soma de bytes, ela ocupa \TamMedXorDoisMais{} a mais, e o cAdvisor responde por \TamMedCad{} desses chunks. Nas séries do cAdvisor a XOR2 chega a \CadBpaOrigXorDois{} bytes por amostra, e o XOR, \CadBpaOrigXor{}. A diferença é compatível com o custo dos timestamps: os desvios do cAdvisor passam de alguns segundos, e a XOR2 grava com 24 bits os desvios acima de 4,095~s, que o XOR grava em geral com 16 ou 20. Sem o cAdvisor, a XOR2 economiza \XorDoisGanhoSemCad{} sobre o XOR.
+
+Isso explica parte da vantagem do ALP sobre a XOR2. Nos meus portes o ALP usa os timestamps do XOR, então, nas séries do cAdvisor, ele supera a XOR2 também nos timestamps: nessas séries o ALP é \AlpXorDoisCad{} menor que a XOR2, mas apenas \AlpXorCad{} menor que o XOR. Sem o cAdvisor, o ALP economiza \AlpSemCad{} sobre a XOR2. Para isolar o ganho que vem só dos valores, a comparação mais limpa é com o XOR, já que os timestamps ficam iguais.
+
+A Figura~\ref{fig:cdf} mostra, chunk a chunk, o tamanho no ALP, no Chimp e no Elf dividido pelo tamanho na XOR2. O ALP fica abaixo da XOR2 em \AbaixoXorDoisAlp{} dos chunks, quase sempre por pouco, e em \AlpDobro{} deles ocupa mais que o dobro. A maior parte desses chunks se enquadra em dois casos. Um é o chunk de valores inteiros que mudam pouco mas cobrem uma faixa larga, em que o \emph{bit-packing} ocupa a largura inteira em cada valor repetido; o outro é o chunk com NaN ou com valores sem origem decimal, que vai para o ALP\_rd. Os chunks em ALP\_rd são apenas \RdFracChunks{} do total, mas somam \RdFracBytesAlp{} dos bytes do ALP. Entre eles há \ConstRdChunks{} chunks constantes, quase todos de NaN, que ocupam em média \ConstRdBytesAlp{} bytes, ante \ConstRdBytesXorDois{} na XOR2, porque o ALP\_rd grava os bits baixos de cada valor sem compressão e o meu porte não trata o chunk constante à parte. O Chimp e o Elf ficam abaixo da XOR2 em \AbaixoXorDoisChimp{} e \AbaixoXorDoisElf{} dos chunks.
+
+Chunks maiores não ajudaram o ALP, ao contrário do que eu esperava quando planejei o trabalho. Repeti a emulação com alvo de 240 amostras por chunk e comparei o ALP com a XOR2c, para eliminar o custo da XOR2 depois da amostra 127, descrito a seguir. O ALP ficou \CDuzAlpVsXorDoisC{} abaixo da XOR2c, quando com o alvo de 120 ficava \AlpVsXorDoisC{}. Fora do cAdvisor, os chunks constantes respondem por \CDuzQuedaConst{} dessa queda, os inteiros por \CDuzQuedaInt{} e os fracionários por \CDuzQuedaFrac{}. A queda nos constantes é compatível com a diluição do primeiro valor, que a XOR2 grava com 64 bits e que tem menos peso num chunk maior. Nas outras classes não isolei a causa.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.72\textwidth]{figures/cdf_vs_xor2.pdf}
+\caption{Distribuição, por chunk, do tamanho no codec dividido pelo tamanho na XOR2. À esquerda da linha vertical, o codec ocupa menos que a XOR2.}
+\label{fig:cdf}
+\end{figure}
+
+\paragraph{A XOR2 em chunks longos.} Lendo o código da XOR2 da versão 3.16.0, encontrei um custo que os benchmarks do projeto não medem. O cabeçalho guarda em 7 bits a posição da primeira mudança do start timestamp, e 7 bits representam apenas até a posição 127, contando do zero. Para o cabeçalho continuar válido se um start timestamp aparecer depois, o codificador passa a gravar um delta de start timestamp em toda amostra a partir dessa posição, mesmo quando o start timestamp é zero. Nas coletas de 15, 30 e 60 segundos que testei, a amostra da posição 127 custa cerca de 64 bits a mais, e num chunk constante cada amostra seguinte passa de 1 para 25 bits. Um chunk constante de 240 amostras, coletado a cada 30 segundos, ocupa 394 bytes na XOR2 e 79 no XOR. Pela regra de corte da Seção~\ref{sec:fundamentacao}, um chunk passa de 127 amostras com alguns intervalos abaixo de 30 segundos, como 14, 22 e 25 segundos, e com qualquer intervalo entre cerca de 31 e 56 segundos; o head da versão 3.16 aceita chunks de até 240 amostras. Para medir o efeito criei a variante XOR2c, que altera apenas as duas condições que fazem o codificador gravar esse delta e não serve como correção, já que não trata um start timestamp que apareça depois da posição 127.
+
+No LSD, apenas \XdoisLongosChunks{} dos chunks passam de 127 amostras, porque quase todos os jobs coletam a cada 30 segundos, 1 minuto ou 5 minutos, e o custo chega a \XdoisCusto{} do total (Tabela~\ref{tab:codecs}). Num servidor com coleta a cada 45 segundos, porém, quase todo chunk teria 160 amostras e incorreria nesse custo, e o mesmo se aplica a quem eleva acima de 127 a opção oculta \code{-{}-storage.tsdb.samples-per-chunk}, que a versão 3.16 ainda aceita. Simulei o head da 3.16 sobre o conjunto sorteado, com o corte exato da versão, inclusive o limite de 1~KiB, e com alvo de 240 amostras por chunk. Nessa configuração a XOR2 ocupa \HBpaXorDoisDuz{} bytes por amostra, \HXorDoisVsXorDuz{} a mais que o XOR com o mesmo corte (\HBpaXorDuz{}), enquanto a XOR2c economiza \HXorDoisCGxDuz{} sobre o XOR. Com o alvo padrão de 120, a mesma simulação reproduz os chunks da emulação da 2.45, exceto \AcimaKibXorDois{} chunk XOR2 que passa de 1~KiB e é cortado em dois.
+
+\subsection{QP3: tipo de série e tipo de valor}
+
+A Tabela~\ref{tab:classes} separa os resultados por classe de valor do chunk e por tipo da métrica.
+
+\begin{table}[ht]
+\centering
+\caption{Bytes por amostra por classe de valor do chunk e por tipo da métrica. ``Amostras'' é a fração das amostras do conjunto sorteado. A última coluna indica o codec que mais vezes ocupou menos bytes e a fração de chunks em que isso aconteceu.}
+\label{tab:classes}
+\small
+\setlength{\tabcolsep}{3.5pt}
+\input{tables/classes}
+\end{table}
+
+Pela média de bytes, o melhor codec muda com a classe. Nos chunks constantes, que somam \FracConst{} das amostras, o ALP tem \ClConstAlp{} byte por amostra e a XOR2 \ClConstXorDois{}. Fora o começo do chunk, os dois usam um bit por amostra num chunk constante com timestamps regulares: a XOR2 no prefixo que junta timestamp e valor, e o ALP no timestamp do XOR, já que o valor tem largura zero. O ALP leva vantagem no primeiro valor, que a XOR2 grava com os 64 bits e o ALP como um inteiro de poucos bits, e nas séries do cAdvisor, pelos timestamps, mas fica muito atrás nos \ConstRdChunks{} chunks constantes codificados em ALP\_rd, quase todos de NaN. Fora do cAdvisor e sem esses chunks, o ALP fica abaixo da XOR2 em \ConstSemRdGanha{} dos chunks constantes, com \ConstSemRdAlp{} byte por amostra contra \ConstSemRdXorDois{}; com eles, a média fora do cAdvisor se inverte, com \ConstSemCadAlp{} no ALP e \ConstSemCadXorDois{} na XOR2. Nos chunks fracionários, que são só \FracFrac{} das amostras, o Elf e o ALP ocupam cerca de um terço a menos que a XOR2 (\ClFracElf{} e \ClFracAlp{} bytes por amostra, ante \ClFracXorDois{}), e é para esse tipo de dado que os sucessores foram pensados; nele o cAdvisor quase não aparece. Nos chunks inteiros que variam (\FracInt{} das amostras), o XOR tem a melhor média, \ClIntXor{} bytes por amostra, e o ALP tem \ClIntAlp{}.
+
+Chunk a chunk, porém, o ALP é o codec que mais vezes ocupa menos bytes em todas as classes e em todos os tipos de métrica, como mostra a última coluna. Nos chunks inteiros, por exemplo, ele vence em \ClIntMelhorAlp{} dos chunks e mesmo assim tem média pior: contra o XOR, ele economiza pouco em muitos chunks, em média \IntGanhoBytes{} bytes em \IntGanhaChunks{} deles, e perde muito em poucos, em média \IntPerdeBytes{} bytes em \IntPerdeChunks{}. Por tipo de métrica, a maior diferença está nos contadores, com \ClContadorAlp{} byte por amostra no ALP e \ClContadorXorDois{} na XOR2. Parte disso vem de \VariaContador{} das amostras de contadores estarem em chunks que variam, ante \VariaGauge{} nos gauges, e quase metade vem do cAdvisor, que tem \CadFracContador{} das amostras de contadores e responde por \CadFracDifContador{} dessa diferença. Nos gauges, ALP e XOR2 se equivalem (\ClGaugeAlp{} e \ClGaugeXorDois{}).
+
+Por isso, a escolha por chunk se apoia mais na variação dentro de cada classe do que na diferença entre elas. Na QP4, uma regra que escolhe o codec pela classe e pelo tipo fica atrás do teste em cada chunk.
+
+\subsection{QP4: seletor por chunk}
+
+A Tabela~\ref{tab:seletor} compara as seis políticas. Testar XOR2 e ALP no fechamento de cada chunk resulta em \SelXABpa{} byte por amostra, \SelXAGanho{} menos que a XOR2 (intervalo de \IcSelXA{}) e \SelXAGanhoXor{} menos que o XOR que o LSD usa hoje. Com o cabeçalho original do ALP, o mesmo seletor economizaria \AlpOrigSelXA{} sobre a XOR2. A política de controle, que testa apenas XOR2 e XOR, já economiza \SelXXGanho{}, quase tudo nas séries do cAdvisor (\SelXXCad{} nelas), o que indica que uma parte do ganho do seletor vem dos timestamps. Do que o seletor economiza sobre a XOR2, \SelXAPartCad{} vem das séries do cAdvisor, e \SelXATsCad{} do total vem apenas do formato de timestamp nesses chunks, já que o ALP grava os timestamps como o XOR. Fora do cAdvisor, os chunks fracionários dão \SelXAPartFrac{} da economia, os constantes \SelXAPartConst{} e os inteiros \SelXAPartInt{}. Testar os seis codecs acrescenta pouco, com \SelTodosGanho{} sobre a XOR2; nessa política o ALP fica com \EscolhaAlp{} dos chunks, a XOR2 com \EscolhaXorDois{}, o XOR com \EscolhaXor{} e o Elf com \EscolhaElf{}, e o Chimp e o Chimp128 vencem em menos de 1\% dos chunks.
+
+\begin{table}[ht]
+\centering
+\caption{Políticas de escolha do codec por chunk. Os tamanhos incluem 3 bits por chunk para o identificador. ``Geo XOR2'' é a redução em média geométrica por chunk. A regra por perfil escolhe o codec pelo tipo da métrica e pela classe do chunk, aprendida numa metade das séries e medida na outra. ``ALP se constante'' usa XOR2 nos outros chunks, e ``Testa XOR2 e XOR'' é o controle sem ALP. Escrita e leitura em nanossegundos por amostra; as regras fixas custam o mesmo que o codec escolhido.}
+\label{tab:seletor}
+\small
+\input{tables/selector}
+\end{table}
+
+As regras fixas economizam menos que o teste no fechamento. Usar ALP apenas nos chunks constantes economiza \SelConstGanho{}; sem o cAdvisor, a política fica atrás da XOR2 (\SelConstSemCad{}), por causa dos chunks constantes de NaN que vão para o ALP\_rd. A regra que escolhe o codec pelo tipo da métrica e pela classe do chunk economiza \SelRegraGanho{} com a validação cruzada, e muda conforme a metade usada para aprendê-la: para contadores inteiros, uma metade escolhe o XOR e a outra o ALP, porque os dois empatam nessa classe (\ClContIntXor{} e \ClContIntAlp{} bytes por amostra). Em \SelRegraSementes{} divisões aleatórias das séries em metades, o ganho da regra teve mediana de \SelRegraMed{}, com mínimo de \SelRegraMin{} e máximo de \SelRegraMax{}. O seletor que testa os candidatos decide novamente em cada chunk e não tem esse problema.
+
+Na escrita, testando XOR2 e ALP, o seletor leva \TEncSelXA{} ns por amostra, e a XOR2 sozinha \TEncXorDois{}. Quase todo esse tempo é a codificação em ALP, que sozinha leva \TEncAlp{} ns por amostra; no meu porte, ela testa todas as combinações de expoentes sobre a amostra do chunk. Na leitura, o leitor decodifica cada chunk apenas com o codec escolhido, e o seletor fica em \TDecSelXA{} ns por amostra, perto da XOR2. Esses tempos de leitura não preveem os do Prometheus, porque meus portes decodificam o chunk inteiro numa chamada e o iterador do Prometheus devolve uma amostra por vez; a Seção~\ref{sec:prometheus} mede a leitura no fork. Na taxa de ingestão do LSD, de \TsdbIngestao{} amostras por segundo, a escrita do seletor consumiria \CpuSelXA{}~ms de CPU por segundo, cerca de \CpuSelXANucleo{} de um núcleo do Apple M4. No fork, na máquina virtual da Seção~\ref{sec:prometheus}, esse custo aumenta para \TaSelNucleo{} de um núcleo, e a diferença vem sobretudo da máquina: a reescrita dos três blocos com o seletor do fork levou de \BlMacSelNs{} ns por amostra no Mac e de \BlVmSelNs{} na máquina virtual. Num replay do conjunto sorteado em dois TSDBs locais no Mac, o seletor do fork economizou \ReplaySelGanho{} dos bytes de chunk, perto dos \SelXAGanho{} da emulação.
+
+A Figura~\ref{fig:custo} mostra a troca entre tempo de escrita e tamanho. Com alvo de 240 amostras por chunk, o seletor que testa XOR2c e ALP economiza \CDuzSelXAC{} sobre a XOR2c. A busca do ALP pode ficar mais barata: o ALP original escolhe algumas combinações numa amostra do grupo de linhas e testa apenas essas em cada vetor, e um seletor poderia fazer o mesmo com os chunks anteriores da mesma série.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=0.72\textwidth]{figures/cost_size.pdf}
+\caption{Tempo de escrita e bytes por amostra de cada codec e dos seletores (quadrados azuis).}
+\label{fig:custo}
+\end{figure}
+
+\subsection{QP5: o custo dos timestamps}
+
+O cAdvisor tem \TsFracCadAmostras{} das amostras e \TsFracCadBits{} dos bits de timestamp do XOR. Uma amostra do cAdvisor usa em média \TsBitsCad{} bits de timestamp, e uma amostra dos outros jobs, \TsBitsOutros{}. A causa aparece na Tabela~\ref{tab:dod}: nos outros jobs, \DodOutrosZero{} dos delta-of-delta são zero, o que combina com o alinhamento de 2~ms do laço de coleta, enquanto no cAdvisor apenas \DodCadZero{} são zero e \DodCadAcimaoito{} passam de 8,2~s. O job coleta a cada 30 segundos, mas o timestamp que o cAdvisor exporta só muda, em média, a cada \IntervaloCad{} segundos. Com \code{honor\_timestamps:\nobreakspace{}true}, uma coleta que repete o timestamp anterior não gera amostra nova, e as amostras restantes têm intervalos irregulares.
+
+\begin{table}[ht]
+\centering
+\caption{Distribuição do módulo do delta-of-delta $|D|$ e custo de cada faixa no XOR e na XOR2, em bits. Na XOR2, com delta-of-delta zero, o prefixo também diz se o valor mudou; a coluna indica os bits do prefixo e do desvio.}
+\label{tab:dod}
+\small
+\begin{tabular}{lrrrr}
+\toprule
+Faixa de $|D|$ & cAdvisor & Outros jobs & XOR & XOR2 \\
+\midrule
+0 & \DodCadZero & \DodOutrosZero & 1 & 1 ou 2 \\
+1 a 2 ms & \DodCadMilis & \DodOutrosMilis & 16 & 16 \\
+3 a 64 ms & \DodCadPequeno & \DodOutrosPequeno & 16 & 16 \\
+65 ms a 4,1 s & \DodCadSegundos & \DodOutrosSegundos & 16 & 16 \\
+4,1 a 8,2 s & \DodCadQuatrooito & \DodOutrosQuatrooito & 16 & 24 \\
+acima de 8,2 s & \DodCadAcimaoito & \DodOutrosAcimaoito & 20 ou mais & 24 ou mais \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Uma faixa de 7 bits para desvios pequenos quase não ajuda: ela reduz os bits de timestamp em \TsGanhoDodSeteTs{} e o total em \TsGanhoDodSete{}. Poucos desvios dos outros jobs situam-se entre 1 e 64~ms, e o bit de prefixo a mais encarece todas as faixas seguintes, onde está o cAdvisor. Como limite, se todo delta-of-delta fosse zero o XOR ficaria \TsGanhoIdeal{} menor, e zerar apenas os do cAdvisor já reduziria o total em \TsGanhoIdealCad{}. Outra saída, a que o Heracles adotou, é guardar uma única coluna de timestamps para as séries que vêm da mesma origem \cite{heracles}, o que exige mudar o formato do TSDB.
+
+Para remover a causa, simulei \code{honor\_timestamps:\nobreakspace{}false} no cAdvisor. Com a opção, o Prometheus grava uma amostra por coleta, com o timestamp alinhado da coleta. As séries do cAdvisor passam a ter \CadRazaoAmostras{} vezes mais amostras, mas quase todas repetem o valor e o intervalo anteriores, e os bits de timestamp por amostra diminuem de \CadTsBitsOrig{} para \CadTsBitsAlin{}. Os chunks do cAdvisor passam de \CadChunksOrig{} para \CadChunksAlin{}, e mesmo assim os bytes de chunk do cAdvisor cairiam \CadReducaoXor{} no XOR e \CadReducaoXorDois{} na XOR2. Como o cAdvisor responde por \CadFracBytesXor{} dos bytes do XOR no conjunto sorteado, o servidor inteiro ocuparia \CadGanhoTotalXor{} menos com o XOR e \CadGanhoTotalXorDois{} menos com a XOR2, com intervalos de \IcCadGanhoTotalXor{} e de \IcCadGanhoTotalXorDois{} pelo mesmo \emph{bootstrap} de séries.
+
+Com a opção, o timestamp gravado deixa de ser o do momento em que o cAdvisor calculou o valor e passa a ser o da coleta, e o número de amostras do cAdvisor quase triplica, com mais ingestão e mais memória no head. Como o valor só muda a cada \IntervaloCad{} segundos, em média, taxas como \code{rate()} em janelas curtas já veem degraus hoje; com a opção, cada degrau passa a ter o instante da coleta, um pouco depois do instante que o cAdvisor marcou. Por outro lado, por padrão o Prometheus não grava marcador de staleness para séries com timestamp próprio \cite{prom-config}; com a opção desligada, a série de um contêiner removido deixa de aparecer na coleta seguinte, em vez de continuar visível pelo lookback de 5 minutos. A mudança é de uma linha na configuração do job, e com o XOR o ganho no total (\CadGanhoTotalXor{}) é quase o triplo do ganho de trocar o XOR pela XOR2 (\GxXorDois{}) e fica abaixo do ganho do ALP (\GxAlp{}).
+
+Apenas a troca da opção já torna a XOR2 \CadGanhoTotalXorDois{} menor, quase o mesmo que o seletor sozinho (\SelXAGanho{}), sem formato novo nem fork. As duas mudanças se somam apenas em parte: com os timestamps do cAdvisor alinhados, o ALP perde a vantagem que tinha nos timestamps desse job, e o seletor passa a ganhar \SelXACadAlin{} nele, quando antes ganhava \SelXACad{}. Juntas, elas ficam \SelXAAlinhado{} abaixo da XOR2, e depois da troca da opção o seletor acrescenta \SelXADepoisAlin{}.

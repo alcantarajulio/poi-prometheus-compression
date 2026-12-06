@@ -1,0 +1,15 @@
+#cloud-config
+# Base packages and the service user. The Prometheus binaries and configs are
+# copied later by deploy/dev/push.sh.
+package_update: true
+packages:
+  - tmux
+  - jq
+  - python3
+users:
+  - default
+  - name: prometheus
+    system: true
+    shell: /usr/sbin/nologin
+runcmd:
+  - install -d -o ubuntu -g ubuntu /opt/poi

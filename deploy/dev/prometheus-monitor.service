@@ -1,0 +1,13 @@
+[Unit]
+Description=Monitor of the three development instances
+After=network-online.target
+
+[Service]
+User=prometheus
+Group=prometheus
+ExecStart=/opt/poi/v316/prometheus --config.file=/opt/poi/dev/monitor.yml --storage.tsdb.path=/var/lib/prometheus-dev/monitor --storage.tsdb.retention.time=60d --web.listen-address=127.0.0.1:9093 
+Restart=on-failure
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

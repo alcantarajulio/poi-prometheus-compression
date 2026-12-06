@@ -1,0 +1,1202 @@
+{
+ "sample": {
+  "chunks": 8384,
+  "samples": 949195,
+  "series": 2498,
+  "metrics": 612,
+  "jobs": 31,
+  "samples_per_chunk": 113.21505248091603
+ },
+ "tsdb": {
+  "bytes_per_chunk": 137.35446450872436,
+  "samples_per_chunk": 113.0980131894287,
+  "blocks_bytes": 38303513870.0,
+  "head_series": 212746.0,
+  "compacted_chunks": 85037800.0,
+  "days_since_start": 20.224401554526004,
+  "ingestion_samples_per_s": 5497.675915122027,
+  "bytes_per_sample": 1.214472833211211
+ },
+ "dod": {
+  "cadvisor": {
+   "zero": 0.04125672307490489,
+   "millis": 0.0004919323101141283,
+   "small": 0.003891731164458437,
+   "seconds": 0.11288206742752198,
+   "four_to_eight": 0.12072018890200709,
+   "above_eight": 0.7207573571209935,
+   "mean_interval_s": 88.47042563759258
+  },
+  "others": {
+   "zero": 0.9566566008971239,
+   "millis": 0.0031018206338503033,
+   "small": 0.024533114427277257,
+   "seconds": 0.011990970125186901,
+   "four_to_eight": 0.0005793192412559735,
+   "above_eight": 0.003138174675305638,
+   "mean_interval_s": 32.428456853467445
+  }
+ },
+ "skipped": 0,
+ "window": [
+  "25/11/2026 18:00",
+  "22:00"
+ ],
+ "codecs": {
+  "XOR": {
+   "bytes_per_sample": 1.21122003381813,
+   "vs_xor": 0.0,
+   "vs_xor2": -0.03895902032672027,
+   "geo_vs_xor": 0.0,
+   "geo_vs_xor2": -0.21326185877340187,
+   "p5": 0.4083333333333333,
+   "p50": 0.4583333333333333,
+   "p95": 5.6455696202531644
+  },
+  "XOR2": {
+   "bytes_per_sample": 1.1658015476272,
+   "vs_xor": 0.03749812992091739,
+   "vs_xor2": 0.0,
+   "geo_vs_xor": 0.1757756227406736,
+   "geo_vs_xor2": 0.0,
+   "p5": 0.2916666666666667,
+   "p50": 0.3416666666666667,
+   "p95": 5.666666666666667
+  },
+  "Chimp": {
+   "bytes_per_sample": 1.3710164929229505,
+   "vs_xor": -0.13193016515842615,
+   "vs_xor2": -0.17602905547126113,
+   "geo_vs_xor": -0.2240933631721609,
+   "geo_vs_xor2": -0.48514578911445705,
+   "p5": 0.5333333333333333,
+   "p50": 0.5833333333333334,
+   "p95": 5.525
+  },
+  "Chimp128": {
+   "bytes_per_sample": 2.1600482514130395,
+   "vs_xor": -0.7833656900504835,
+   "vs_xor2": -0.8528438702191361,
+   "geo_vs_xor": -1.484786722357435,
+   "geo_vs_xor2": -2.014696957422798,
+   "p5": 1.4,
+   "p50": 1.45,
+   "p95": 5.783333333333333
+  },
+  "Elf": {
+   "bytes_per_sample": 1.3720447326418703,
+   "vs_xor": -0.13277909408150435,
+   "vs_xor2": -0.17691105783350958,
+   "geo_vs_xor": -0.44791321804686857,
+   "geo_vs_xor2": -0.7566978822700983,
+   "p5": 0.725,
+   "p50": 0.7666666666666667,
+   "p95": 4.683333333333334
+  },
+  "ALP": {
+   "bytes_per_sample": 1.0484431544624655,
+   "vs_xor": 0.13439084130943812,
+   "vs_xor2": 0.10066755650101722,
+   "geo_vs_xor": 0.2556799016263481,
+   "geo_vs_xor2": 0.09694481392478049,
+   "p5": 0.25,
+   "p50": 0.3,
+   "p95": 4.555555555555555
+  }
+ },
+ "alp_rd_chunks": 137,
+ "xor2_127": {
+  "chunks_over_127": 23,
+  "frac_chunks": 0.0027433206106870227,
+  "frac_samples": 0.0037494929914295796,
+  "bytes_per_sample_xor2c": 1.1636628932937911,
+  "extra_cost": 0.001837864166447119,
+  "xor2c_vs_xor": 0.03926383249658161,
+  "max_n": 237
+ },
+ "hist_n": {
+  "0": 8,
+  "10": 2,
+  "20": 122,
+  "30": 1,
+  "40": 1,
+  "50": 1,
+  "70": 440,
+  "80": 668,
+  "90": 9,
+  "100": 1,
+  "110": 14,
+  "120": 7094,
+  "130": 6,
+  "140": 12,
+  "150": 1,
+  "160": 1,
+  "230": 3
+ },
+ "xor_bits": {
+  "header": 0.014636237497131813,
+  "timestamps": 0.3987811718613359,
+  "values": 0.5865825906415323,
+  "bytes_per_sample": 1.2069697217115556,
+  "dod_zero": 0.8680487137358706,
+  "ts_fixed": 0.1651215297348114
+ },
+ "repeats": 0.8485370991623185,
+ "by_class": {
+  "constant": {
+   "chunks": 6759,
+   "frac_samples": 0.8112358366826626,
+   "XOR": 0.66270530284239,
+   "XOR2": 0.6020615022187706,
+   "Chimp": 0.7873265794049773,
+   "Chimp128": 1.653925022824053,
+   "Elf": 0.9781746212116293,
+   "ALP": 0.5714688300708682,
+   "best": {
+    "XOR": 0.0,
+    "XOR2": 0.01227992306554224,
+    "Chimp": 0.0,
+    "Chimp128": 0.0,
+    "Elf": 0.0007397544015386891,
+    "ALP": 0.9869803225329191
+   }
+  },
+  "fractional": {
+   "chunks": 468,
+   "frac_samples": 0.0587676926237496,
+   "XOR": 5.371661109318418,
+   "XOR2": 5.286884658133448,
+   "Chimp": 5.223226130292926,
+   "Chimp128": 4.775034957513176,
+   "Elf": 3.4502706966404935,
+   "ALP": 3.6368362554228963,
+   "best": {
+    "XOR": 0.01282051282051282,
+    "XOR2": 0.1111111111111111,
+    "Chimp": 0.05982905982905983,
+    "Chimp128": 0.03205128205128205,
+    "Elf": 0.3547008547008547,
+    "ALP": 0.42948717948717946
+   }
+  },
+  "integer": {
+   "chunks": 1157,
+   "frac_samples": 0.12999647069358772,
+   "XOR": 2.7533794735477177,
+   "XOR2": 2.820766338174274,
+   "Chimp": 3.272027359958506,
+   "Chimp128": 4.136321641597511,
+   "Elf": 2.890462914937759,
+   "ALP": 2.8548366182572615,
+   "best": {
+    "XOR": 0.11235955056179775,
+    "XOR2": 0.23595505617977527,
+    "Chimp": 0.0,
+    "Chimp128": 0.0,
+    "Elf": 0.023336214347450302,
+    "ALP": 0.6283491789109766
+   }
+  }
+ },
+ "by_type": {
+  "counter": {
+   "chunks": 4510,
+   "frac_samples": 0.5252629860039296,
+   "XOR": 1.5336527757999265,
+   "XOR2": 1.5292462347841957,
+   "Chimp": 1.6980827434879668,
+   "Chimp128": 2.457341594177028,
+   "Elf": 1.651269513034095,
+   "ALP": 1.3059166387538936,
+   "best": {
+    "XOR": 0.019068736141906874,
+    "XOR2": 0.035698447893569844,
+    "Chimp": 0.006208425720620843,
+    "Chimp128": 0.0015521064301552106,
+    "Elf": 0.040798226164079826,
+    "ALP": 0.8966740576496675
+   }
+  },
+  "gauge": {
+   "chunks": 3626,
+   "frac_samples": 0.4442438065940086,
+   "XOR": 0.8263302930700019,
+   "XOR2": 0.7341998795277869,
+   "Chimp": 0.9772430835194961,
+   "Chimp128": 1.8002817342307091,
+   "Elf": 1.0393716472915095,
+   "ALP": 0.7384021779858374,
+   "best": {
+    "XOR": 0.013513513513513514,
+    "XOR2": 0.05543298400441258,
+    "Chimp": 0.0,
+    "Chimp128": 0.002206287920573635,
+    "Elf": 0.0035852178709321566,
+    "ALP": 0.9252619966905681
+   }
+  },
+  "histogram/summary": {
+   "chunks": 36,
+   "frac_samples": 0.00455122498538235,
+   "XOR": 1.9972222222222222,
+   "XOR2": 1.9435185185185184,
+   "Chimp": 2.3118055555555554,
+   "Chimp128": 3.0743055555555556,
+   "Elf": 1.8553240740740742,
+   "ALP": 1.9354166666666666,
+   "best": {
+    "XOR": 0.0,
+    "XOR2": 0.19444444444444445,
+    "Chimp": 0.0,
+    "Chimp128": 0.0,
+    "Elf": 0.027777777777777776,
+    "ALP": 0.7777777777777778
+   }
+  },
+  "other": {
+   "chunks": 212,
+   "frac_samples": 0.025941982416679398,
+   "XOR": 1.1358836907082521,
+   "XOR2": 1.0614441195581545,
+   "Chimp": 1.326835607537362,
+   "Chimp128": 2.1410006497725798,
+   "Elf": 1.3304905782975958,
+   "ALP": 0.9889132553606238,
+   "best": {
+    "XOR": 0.0047169811320754715,
+    "XOR2": 0.18396226415094338,
+    "Chimp": 0.0,
+    "Chimp128": 0.0,
+    "Elf": 0.0,
+    "ALP": 0.8113207547169812
+   }
+  }
+ },
+ "rules": {
+  "0": {
+   "gauge|constant": "XOR2",
+   "counter|integer": "XOR",
+   "counter|constant": "ALP",
+   "histogram/summary|integer": "ALP",
+   "gauge|fractional": "ALP",
+   "counter|fractional": "Elf",
+   "other|constant": "ALP",
+   "gauge|integer": "XOR2",
+   "histogram/summary|fractional": "Elf",
+   "other|integer": "XOR2",
+   "histogram/summary|constant": "ALP",
+   "other|fractional": "ALP"
+  },
+  "1": {
+   "other|constant": "ALP",
+   "counter|integer": "ALP",
+   "counter|constant": "ALP",
+   "counter|fractional": "Elf",
+   "gauge|constant": "XOR2",
+   "gauge|integer": "XOR2",
+   "other|integer": "XOR2",
+   "gauge|fractional": "ALP",
+   "histogram/summary|integer": "ALP",
+   "histogram/summary|fractional": "XOR2",
+   "other|fractional": "ALP"
+  }
+ },
+ "selector": {
+  "sel_XOR2": {
+   "bytes_per_sample": 1.1658015476272,
+   "vs_xor2": 0.0,
+   "geo_vs_xor2": 0.0,
+   "vs_xor": 0.03749812992091739
+  },
+  "sel_rule": {
+   "bytes_per_sample": 0.9899851979835544,
+   "vs_xor2": 0.15081155965309112,
+   "geo_vs_xor2": 0.08000063636935328,
+   "vs_xor": 0.18265453811656074
+  },
+  "sel_const_ALP": {
+   "bytes_per_sample": 1.144295956046966,
+   "vs_xor2": 0.01844704325878188,
+   "geo_vs_xor2": 0.0798567465080281,
+   "vs_xor": 0.055253443554924675
+  },
+  "sel_XOR2_XOR": {
+   "bytes_per_sample": 1.117466906167858,
+   "vs_xor2": 0.04146043686227663,
+   "geo_vs_xor2": 0.014146630679268135,
+   "vs_xor": 0.07740387793515435
+  },
+  "sel_XOR2_ALP": {
+   "bytes_per_sample": 0.9477030536401898,
+   "vs_xor2": 0.1870802920367658,
+   "geo_vs_xor2": 0.13491075148034903,
+   "vs_xor": 0.21756326086124533
+  },
+  "sel_oracle": {
+   "bytes_per_sample": 0.9290029972766397,
+   "vs_xor2": 0.2031208063092087,
+   "geo_vs_xor2": 0.13975242156514045,
+   "vs_xor": 0.23300228584550187
+  }
+ },
+ "oracle_choice": {
+  "XOR": 0.016221374045801526,
+  "XOR2": 0.04866412213740458,
+  "Chimp": 0.0033396946564885495,
+  "Chimp128": 0.00178912213740458,
+  "Elf": 0.02361641221374046,
+  "ALP": 0.9063692748091603
+ },
+ "selector_split": {
+  "constant": 0.14835726845008645,
+  "integer": 0.05839226540687283,
+  "fractional": 0.50919002212368,
+  "cadvisor": 0.28406044401936065,
+  "cadvisor_timestamps": 0.2019099788424195
+ },
+ "rule_seeds": {
+  "seeds": 300,
+  "median": 0.14688095588813393,
+  "min": 0.11616314513366943,
+  "max": 0.15092542471215187,
+  "seed17_rank": 294
+ },
+ "counter_integer": {
+  "XOR": 3.188222093439045,
+  "XOR2": 3.3087508168826525,
+  "ALP": 3.1894551238579054
+ },
+ "timestamps": {
+  "bits_per_sample_dod": 3.8505344002022768,
+  "frac_bits_cadvisor": 0.47386965691065275,
+  "frac_samples_cadvisor": 0.09757109972134283,
+  "frac_chunks_cadvisor": 0.13656965648854963,
+  "gain_dod7_ts_bits": 0.01799087692494583,
+  "gain_dod7_total_xor": 0.007174422982942974,
+  "gain_ideal_total_xor": 0.2311875020253247,
+  "gain_ideal_cadvisor_only_total": 0.17012029310444718,
+  "ts_bits_per_sample_cadvisor": 18.70073638974669,
+  "ts_bits_per_sample_others": 2.244922546729381
+ },
+ "cadvisor_sim": {
+  "original": {
+   "samples": 92614,
+   "chunks": 1145,
+   "XOR": 304560,
+   "XOR2": 347805,
+   "ALP": 292147,
+   "ts_bits": 1731950
+  },
+  "aligned": {
+   "samples": 269546,
+   "chunks": 2250,
+   "XOR": 180104,
+   "XOR2": 152177,
+   "ALP": 257150,
+   "ts_bits": 471746
+  }
+ },
+ "c240": {
+  "chunks": 4968,
+  "samples_per_chunk": 191.06179549114333,
+  "XOR": 1.149155863652885,
+  "XOR2": 2.335009139323321,
+  "XOR2c": 1.0959223341884439,
+  "ALP": 1.0117383677747986,
+  "sel_xa": 0.9599039185836419,
+  "sel_xac": 0.9024204720842398,
+  "drop_share": {
+   "constant": 0.44278488747072203,
+   "integer": 0.3210563834481822,
+   "fractional": 0.22349706371567263,
+   "cadvisor": 0.01266166536542313
+  }
+ },
+ "head316": {
+  "120": {
+   "XOR": {
+    "chunks": 8384,
+    "bytes": 1149684,
+    "samples": 949195
+   },
+   "XOR2": {
+    "chunks": 8385,
+    "bytes": 1106552,
+    "samples": 949195
+   },
+   "XOR2c": {
+    "chunks": 8384,
+    "bytes": 1104543,
+    "samples": 949195
+   }
+  },
+  "240": {
+   "XOR": {
+    "chunks": 5170,
+    "bytes": 1092067,
+    "samples": 949195
+   },
+   "XOR2": {
+    "chunks": 5273,
+    "bytes": 2164797,
+    "samples": 949195
+   },
+   "XOR2c": {
+    "chunks": 5165,
+    "bytes": 1042986,
+    "samples": 949195
+   }
+  }
+ },
+ "cadvisor_total": {
+  "XOR": {
+   "frac_bytes": 0.2649075746031083,
+   "total_gain": 0.10825235456003562
+  },
+  "XOR2": {
+   "frac_bytes": 0.3143082291001136,
+   "total_gain": 0.1767872521740545
+  }
+ },
+ "timestamp_effect": {
+  "const_no_cadvisor_bps_xor2": 0.3830523234033891,
+  "const_no_cadvisor_bps_alp": 0.4066517856511764,
+  "const_alp_rd_chunks": 68,
+  "const_alp_rd_mean_bytes_alp": 774.4852941176471,
+  "const_alp_rd_mean_bytes_xor2": 44.411764705882355,
+  "alp_rd_frac_chunks": 0.016340648854961833,
+  "alp_rd_frac_alp_bytes": 0.10655692404466743,
+  "sel_const_alp_no_cadvisor": -0.02557912958901798,
+  "cadvisor_frac_counter_samples": 0.16533855352332738,
+  "cadvisor_frac_counter_gap": 0.48172829083854973,
+  "alp_vs_xor2_no_cadvisor": 0.07345855386626743,
+  "const_no_cadvisor_no_rd_bps_xor2": 0.3832034998548401,
+  "const_no_cadvisor_no_rd_bps_alp": 0.3360787381530228,
+  "const_no_cadvisor_no_rd_alp_wins": 0.9972959269900288,
+  "int_alp_wins": 776,
+  "int_alp_win_bytes": 27.945876288659793,
+  "int_alp_loses": 380,
+  "int_alp_loss_bytes": 90.01315789473684,
+  "alp_vs_xor_cadvisor": 0.04075715786708689,
+  "alp_vs_xor2_cadvisor": 0.1600264516036285,
+  "xx_vs_xor2_cadvisor": 0.12420070154253104,
+  "xa_vs_xor2_cadvisor": 0.16907642213309182,
+  "both_vs_xor2": 0.3173000109346604,
+  "selector_after_alignment": 0.17068826877583165,
+  "xa_vs_xor2_cadvisor_aligned": 0.04780781589859173
+ },
+ "replay": {
+  "selector_ns_per_sample": 212.81190903871175,
+  "selector_gain": 0.18989347088975483
+ },
+ "below_xor2": {
+  "XOR": 0.1855916030534351,
+  "XOR2": 0.0,
+  "Chimp": 0.15529580152671757,
+  "Chimp128": 0.04186545801526718,
+  "Elf": 0.19119751908396945,
+  "ALP": 0.9298664122137404
+ },
+ "alp_double": 0.021230916030534352,
+ "varying_by_type": {
+  "counter": 0.23935921632967425,
+  "gauge": 0.11474978300772634
+ },
+ "by_size": {
+  "small": {
+   "frac_chunks": 0.7324666030534351,
+   "xor2_vs_xor": 0.24100368715876053,
+   "frac_cadvisor": 0.004559517993812083
+  },
+  "medium": {
+   "frac_chunks": 0.21612595419847327,
+   "xor2_vs_xor": -0.08406333022187118,
+   "frac_cadvisor": 0.608167770419426
+  },
+  "large": {
+   "frac_chunks": 0.0514074427480916,
+   "xor2_vs_xor": 0.01189323521817709,
+   "frac_cadvisor": 0.03480278422273782
+  }
+ },
+ "alp_original_layout": {
+  "bytes_per_sample": 1.1202031721616739,
+  "vs_xor2": 0.03911332555556657,
+  "sel_xa_bytes_per_sample": 0.9939698902754439,
+  "sel_xa_vs_xor2": 0.14739357457664337
+ },
+ "without_cadvisor": {
+  "xor2_vs_xor": 0.10218145502908449
+ },
+ "ci": {
+  "bps_xor": [
+   1.1478667524670192,
+   1.2769538058883054
+  ],
+  "xor2_vs_xor": [
+   0.03176424522038168,
+   0.042979121625030814
+  ],
+  "alp_vs_xor2": [
+   0.06780861092669255,
+   0.1311529564325834
+  ],
+  "xa_vs_xor2": [
+   0.1705620421310411,
+   0.20506989276554444
+  ],
+  "all_vs_xor2": [
+   0.1856178306682844,
+   0.2215091654665936
+  ],
+  "cad_gain_xor": [
+   0.09909687538696496,
+   0.11767742226525156
+  ],
+  "cad_gain_xor2": [
+   0.16213197668123216,
+   0.19152656168246368
+  ]
+ },
+ "above_kib": {
+  "XOR": 0.0,
+  "XOR2": 0.00011927480916030534
+ },
+ "max_bytes": {
+  "XOR": 984,
+  "XOR2": 1080
+ },
+ "timing": {
+  "XOR": {
+   "enc": 11.57,
+   "dec": 7.81,
+   "real_bytes_per_sample": 1.21122003381813
+  },
+  "XOR2": {
+   "enc": 5.96,
+   "dec": 6.46,
+   "real_bytes_per_sample": 1.1658015476272
+  },
+  "Chimp": {
+   "enc": 8.28,
+   "dec": 9.38,
+   "real_bytes_per_sample": 1.3710164929229505
+  },
+  "Chimp128": {
+   "enc": 29.35,
+   "dec": 12.73,
+   "real_bytes_per_sample": 2.1600482514130395
+  },
+  "Elf": {
+   "enc": 16.08,
+   "dec": 11.09,
+   "real_bytes_per_sample": 1.3720447326418703
+  },
+  "ALP": {
+   "enc": 187.06,
+   "dec": 6.73,
+   "real_bytes_per_sample": 1.0484431544624655
+  },
+  "XOR2c": {
+   "enc": 6.05,
+   "dec": 6.5,
+   "real_bytes_per_sample": 1.1636628932937911
+  },
+  "Selector(all)": {
+   "enc": 263.39,
+   "dec": 6.96,
+   "real_bytes_per_sample": 0.9345234646200201
+  },
+  "Selector(XOR2+ALP)": {
+   "enc": 194.75,
+   "dec": 6.55,
+   "real_bytes_per_sample": 0.9532235209835703
+  }
+ },
+ "repetitions": 7,
+ "prod_blocks": {
+  "blocks": [
+   {
+    "sizes": {
+     "original": {
+      "chunk_bytes": 1350363491,
+      "chunk_files": 1411158567,
+      "index": 101680164,
+      "block": 1512840239,
+      "encodings": {
+       "XOR": {
+        "chunks": 9682822,
+        "bytes": 1350363491
+       }
+      },
+      "chunks_over_1005": 2094
+     },
+     "control": {
+      "chunk_bytes": 1350363491,
+      "chunk_files": 1411158567,
+      "index": 101562903,
+      "block": 1512722787,
+      "encodings": {
+       "XOR": {
+        "chunks": 9682822,
+        "bytes": 1350363491
+       }
+      },
+      "chunks_over_1005": 2094
+     },
+     "xor2": {
+      "chunk_bytes": 1297489725,
+      "chunk_files": 1358263852,
+      "index": 100578183,
+      "block": 1458843352,
+      "encodings": {
+       "XOR2": {
+        "chunks": 9682822,
+        "bytes": 1297489725
+       }
+      },
+      "chunks_over_1005": 2328
+     },
+     "xor2-alp": {
+      "chunk_bytes": 1038491342,
+      "chunk_files": 1099227885,
+      "index": 100432743,
+      "block": 1199661945,
+      "encodings": {
+       "XOR2": {
+        "chunks": 754438,
+        "bytes": 138486334
+       },
+       "ALP": {
+        "chunks": 8928384,
+        "bytes": 900005008
+       }
+      },
+      "chunks_over_1005": 1226
+     },
+     "xor-alp": {
+      "chunk_bytes": 1042948905,
+      "chunk_files": 1103696877,
+      "index": 100501735,
+      "block": 1204199929,
+      "encodings": {
+       "XOR": {
+        "chunks": 651448,
+        "bytes": 142769972
+       },
+       "ALP": {
+        "chunks": 9031374,
+        "bytes": 900178933
+       }
+      },
+      "chunks_over_1005": 541
+     }
+    },
+    "selector": {
+     "xor2-alp": {
+      "seconds": 1116.0,
+      "ns_per_sample": 1021
+     },
+     "xor-alp": {
+      "seconds": 1086.0,
+      "ns_per_sample": 994
+     }
+    },
+    "timing": {
+     "rewrite_xor2": {
+      "median": 95.6,
+      "min": 89.6,
+      "max": 101.0
+     },
+     "rewrite_xor2_alp": {
+      "median": 1166.9,
+      "min": 1159.4,
+      "max": 1168.7
+     },
+     "selector": {
+      "median": 1097.0,
+      "min": 1092.6,
+      "max": 1100.7,
+      "ns_per_sample": 1004.0
+     },
+     "read_control": {
+      "median": 34.3,
+      "min": 33.9,
+      "max": 35.0,
+      "ns_per_sample": 31.4
+     },
+     "read_xor2": {
+      "median": 34.9,
+      "min": 33.8,
+      "max": 35.3,
+      "ns_per_sample": 31.9
+     },
+     "read_xor2_alp": {
+      "median": 51.6,
+      "min": 50.5,
+      "max": 52.1,
+      "ns_per_sample": 47.2
+     }
+    },
+    "id": "01M8HHM92ZZARYN0ZBTGVMWCWW",
+    "start": "2026-11-26T06:00:00Z",
+    "end": "2026-11-28T12:00:00Z",
+    "level": 4,
+    "series": 234878,
+    "samples": 1093106498,
+    "alp_only_bytes": 1152587860,
+    "orig_header_bytes": 1088377570,
+    "orig_header_alp_chunks": 2360019,
+    "chunks": 9682822
+   },
+   {
+    "sizes": {
+     "original": {
+      "chunk_bytes": 1286085605,
+      "chunk_files": 1345072003,
+      "index": 98580231,
+      "block": 1443653742,
+      "encodings": {
+       "XOR": {
+        "chunks": 9405049,
+        "bytes": 1286085605
+       }
+      },
+      "chunks_over_1005": 1996
+     },
+     "control": {
+      "chunk_bytes": 1286085605,
+      "chunk_files": 1345072003,
+      "index": 98468356,
+      "block": 1443541676,
+      "encodings": {
+       "XOR": {
+        "chunks": 9405049,
+        "bytes": 1286085605
+       }
+      },
+      "chunks_over_1005": 1996
+     },
+     "xor2": {
+      "chunk_bytes": 1226656036,
+      "chunk_files": 1285601706,
+      "index": 97299844,
+      "block": 1382902867,
+      "encodings": {
+       "XOR2": {
+        "chunks": 9405049,
+        "bytes": 1226656036
+       }
+      },
+      "chunks_over_1005": 1849
+     },
+     "xor2-alp": {
+      "chunk_bytes": 984049671,
+      "chunk_files": 1042958036,
+      "index": 97057076,
+      "block": 1140016429,
+      "encodings": {
+       "XOR2": {
+        "chunks": 816669,
+        "bytes": 139372687
+       },
+       "ALP": {
+        "chunks": 8588380,
+        "bytes": 844676984
+       }
+      },
+      "chunks_over_1005": 617
+     },
+     "xor-alp": {
+      "chunk_bytes": 991106591,
+      "chunk_files": 1050027397,
+      "index": 97163444,
+      "block": 1147192158,
+      "encodings": {
+       "XOR": {
+        "chunks": 659165,
+        "bytes": 141984692
+       },
+       "ALP": {
+        "chunks": 8745884,
+        "bytes": 849121899
+       }
+      },
+      "chunks_over_1005": 492
+     }
+    },
+    "selector": {
+     "xor2-alp": {
+      "seconds": 1079.8,
+      "ns_per_sample": 1014
+     },
+     "xor-alp": {
+      "seconds": 1051.7,
+      "ns_per_sample": 988
+     }
+    },
+    "timing": {},
+    "id": "01M7ES8NS48A74BDAA6T2Y5RTW",
+    "start": "2026-11-12T18:00:00Z",
+    "end": "2026-11-15T00:00:00Z",
+    "level": 4,
+    "series": 230588,
+    "samples": 1064785345,
+    "alp_only_bytes": 1103801781,
+    "orig_header_bytes": 1031884464,
+    "orig_header_alp_chunks": 2203264,
+    "chunks": 9405049
+   },
+   {
+    "sizes": {
+     "original": {
+      "chunk_bytes": 1276376226,
+      "chunk_files": 1335040495,
+      "index": 97689544,
+      "block": 1432731547,
+      "encodings": {
+       "XOR": {
+        "chunks": 9353281,
+        "bytes": 1276376226
+       }
+      },
+      "chunks_over_1005": 1585
+     },
+     "control": {
+      "chunk_bytes": 1276376226,
+      "chunk_files": 1335040495,
+      "index": 97576476,
+      "block": 1432618288,
+      "encodings": {
+       "XOR": {
+        "chunks": 9353281,
+        "bytes": 1276376226
+       }
+      },
+      "chunks_over_1005": 1585
+     },
+     "xor2": {
+      "chunk_bytes": 1218899121,
+      "chunk_files": 1277529027,
+      "index": 96641736,
+      "block": 1374172080,
+      "encodings": {
+       "XOR2": {
+        "chunks": 9353281,
+        "bytes": 1218899121
+       }
+      },
+      "chunks_over_1005": 1065
+     },
+     "xor2-alp": {
+      "chunk_bytes": 976764744,
+      "chunk_files": 1035356104,
+      "index": 96528824,
+      "block": 1131886245,
+      "encodings": {
+       "XOR2": {
+        "chunks": 716301,
+        "bytes": 132399010
+       },
+       "ALP": {
+        "chunks": 8636980,
+        "bytes": 844365734
+       }
+      },
+      "chunks_over_1005": 252
+     },
+     "xor-alp": {
+      "chunk_bytes": 982652192,
+      "chunk_files": 1041263368,
+      "index": 96593212,
+      "block": 1137857897,
+      "encodings": {
+       "XOR": {
+        "chunks": 640994,
+        "bytes": 138919836
+       },
+       "ALP": {
+        "chunks": 8712287,
+        "bytes": 843732356
+       }
+      },
+      "chunks_over_1005": 247
+     }
+    },
+    "selector": {
+     "xor2-alp": {
+      "seconds": 1076.9,
+      "ns_per_sample": 1016
+     },
+     "xor-alp": {
+      "seconds": 1054.8,
+      "ns_per_sample": 995
+     }
+    },
+    "timing": {},
+    "id": "01M6XD2JHR90AKFRAEZVHWY53J",
+    "start": "2026-11-06T00:00:00Z",
+    "end": "2026-11-08T06:00:00Z",
+    "level": 4,
+    "series": 223233,
+    "samples": 1060243335,
+    "alp_only_bytes": 1094090182,
+    "orig_header_bytes": 1024816507,
+    "orig_header_alp_chunks": 2214101,
+    "chunks": 9353281
+   }
+  ],
+  "timing_before_fix": {
+   "block": "01M8HHM92ZZARYN0ZBTGVMWCWW",
+   "rewrite_xor2": {
+    "median": 95.6,
+    "min": 89.6,
+    "max": 101.0
+   },
+   "rewrite_xor2_alp": {
+    "median": 1166.9,
+    "min": 1159.4,
+    "max": 1168.7
+   },
+   "selector": {
+    "median": 1097.0,
+    "min": 1092.6,
+    "max": 1100.7,
+    "ns_per_sample": 1004.0
+   },
+   "read_control": {
+    "median": 34.3,
+    "min": 33.9,
+    "max": 35.0,
+    "ns_per_sample": 31.4
+   },
+   "read_xor2": {
+    "median": 34.9,
+    "min": 33.8,
+    "max": 35.3,
+    "ns_per_sample": 31.9
+   },
+   "read_xor2_alp": {
+    "median": 51.6,
+    "min": 50.5,
+    "max": 52.1,
+    "ns_per_sample": 47.2
+   }
+  },
+  "timing_after_fix": {
+   "block": "01M8HHM92ZZARYN0ZBTGVMWCWW",
+   "rewrite_xor2": {
+    "median": 97.7,
+    "min": 86.2,
+    "max": 101.4
+   },
+   "rewrite_xor2_alp": {
+    "median": 1156.3,
+    "min": 1153.3,
+    "max": 1158.5
+   },
+   "selector": {
+    "median": 1088.8,
+    "min": 1085.8,
+    "max": 1090.7,
+    "ns_per_sample": 996.0
+   },
+   "read_control": {
+    "median": 34.4,
+    "min": 34.3,
+    "max": 34.7,
+    "ns_per_sample": 31.5
+   },
+   "read_xor2": {
+    "median": 34.4,
+    "min": 34.3,
+    "max": 35.1,
+    "ns_per_sample": 31.5
+   },
+   "read_xor2_alp": {
+    "median": 44.9,
+    "min": 44.4,
+    "max": 45.1,
+    "ns_per_sample": 41.1
+   }
+  },
+  "prefixes": {
+   "node": {
+    "chunks": 11777950,
+    "control_bytes": 1581748139,
+    "xor2_bytes": 1428719988,
+    "xor2-alp_bytes": 1080834580,
+    "xor2-alp_alp_chunks": 11067168
+   },
+   "container": {
+    "chunks": 4239479,
+    "control_bytes": 1147541114,
+    "xor2_bytes": 1302888731,
+    "xor2-alp_bytes": 1087518755,
+    "xor2-alp_alp_chunks": 4054839
+   },
+   "haproxy": {
+    "chunks": 6017166,
+    "control_bytes": 363761297,
+    "xor2_bytes": 281735777,
+    "xor2-alp_bytes": 241763234,
+    "xor2-alp_alp_chunks": 5665602
+   },
+   "libvirt": {
+    "chunks": 1638095,
+    "control_bytes": 283215808,
+    "xor2_bytes": 262605789,
+    "xor2-alp_bytes": 199664539,
+    "xor2-alp_alp_chunks": 1364049
+   },
+   "go": {
+    "chunks": 258471,
+    "control_bytes": 62720983,
+    "xor2_bytes": 60806199,
+    "xor2-alp_bytes": 48938962,
+    "xor2-alp_alp_chunks": 152151
+   },
+   "unpoller": {
+    "chunks": 359694,
+    "control_bytes": 70237743,
+    "xor2_bytes": 60552086,
+    "xor2-alp_bytes": 47284870,
+    "xor2-alp_alp_chunks": 217238
+   },
+   "mysql": {
+    "chunks": 551610,
+    "control_bytes": 46020647,
+    "xor2_bytes": 38755219,
+    "xor2-alp_bytes": 31466036,
+    "xor2-alp_alp_chunks": 533987
+   },
+   "librenms": {
+    "chunks": 272943,
+    "control_bytes": 26919368,
+    "xor2_bytes": 24297586,
+    "xor2-alp_bytes": 22114215,
+    "xor2-alp_alp_chunks": 186069
+   },
+   "memcached": {
+    "chunks": 341148,
+    "control_bytes": 26962891,
+    "xor2_bytes": 22860305,
+    "xor2-alp_bytes": 20235383,
+    "xor2-alp_alp_chunks": 287244
+   },
+   "erlang": {
+    "chunks": 274249,
+    "control_bytes": 26277670,
+    "xor2_bytes": 21671695,
+    "xor2-alp_bytes": 20014993,
+    "xor2-alp_alp_chunks": 227133
+   },
+   "scrape": {
+    "chunks": 74196,
+    "control_bytes": 20610442,
+    "xor2_bytes": 20318290,
+    "xor2-alp_bytes": 11826623,
+    "xor2-alp_alp_chunks": 71122
+   },
+   "mktxp": {
+    "chunks": 125553,
+    "control_bytes": 21578951,
+    "xor2_bytes": 20294444,
+    "xor2-alp_bytes": 18838708,
+    "xor2-alp_alp_chunks": 114199
+   },
+   "other": {
+    "chunks": 2510598,
+    "control_bytes": 235230269,
+    "xor2_bytes": 197538773,
+    "xor2-alp_bytes": 168804859,
+    "xor2-alp_alp_chunks": 2212943
+   }
+  },
+  "promql": {
+   "queries": 75,
+   "windows": 5,
+   "runs": 4725,
+   "errors": 0,
+   "answer_sets": 1575,
+   "different_answers": 0,
+   "warm": {
+    "pairs": 375,
+    "empty_pairs": 325,
+    "control": {
+     "p50_ms": 1.331658,
+     "p95_ms": 594.421668
+    },
+    "xor2": {
+     "p50_ms": 1.395341,
+     "p95_ms": 603.45252
+    },
+    "xor2-alp": {
+     "p50_ms": 1.4049209999999999,
+     "p95_ms": 597.870673
+    },
+    "ratio_p50": 1.0233213517098074,
+    "ratio_p95": 1.2973512452875666,
+    "ratio_sum": 1.0081721505669023,
+    "control_ratio_p50": 0.9997367487800063,
+    "control_ratio_p95": 1.3333628313531598,
+    "control_ratio_sum": 0.9853585782085351,
+    "heavy": {
+     "pairs": 94,
+     "min_samples": 15162,
+     "ratio_p50": 1.0230626305987485,
+     "ratio_p95": 1.1650284887447235,
+     "ratio_sum": 1.0078598997614716,
+     "control_ratio_p50": 0.9908060979082413,
+     "control_ratio_p95": 1.1387463793132095,
+     "control_ratio_sum": 0.9849174733373595
+    }
+   },
+   "cold": {
+    "pairs": 75,
+    "empty_pairs": 64,
+    "control": {
+     "p50_ms": 1.42439,
+     "p95_ms": 499.902293
+    },
+    "xor2": {
+     "p50_ms": 1.597647,
+     "p95_ms": 551.745978
+    },
+    "xor2-alp": {
+     "p50_ms": 1.54267,
+     "p95_ms": 476.046176
+    },
+    "ratio_p50": 0.9654963119673372,
+    "ratio_p95": 1.4053511903005989,
+    "ratio_sum": 0.985034914472108,
+    "control_ratio_p50": 1.0097711583466864,
+    "control_ratio_p95": 1.5294347797945829,
+    "control_ratio_sum": 1.028250847710634,
+    "heavy": {
+     "pairs": 19,
+     "min_samples": 15162,
+     "ratio_p50": 0.9654963119673372,
+     "ratio_p95": 1.069841496522098,
+     "ratio_sum": 0.983089410603237,
+     "control_ratio_p50": 1.0296978535313859,
+     "control_ratio_p95": 1.2985285634457815,
+     "control_ratio_sum": 1.0290996765920486
+    }
+   }
+  },
+  "readprof": {
+   "xor2": 37.1,
+   "single": 47.0,
+   "per_encoding": 45.1,
+   "prototype": 41.1,
+   "xor2_rerun": 37.3,
+   "single_rerun": 44.5
+  },
+  "mac_selector_ns": {
+   "01M6XD2JHR90AKFRAEZVHWY53J": 201,
+   "01M7ES8NS48A74BDAA6T2Y5RTW": 199,
+   "01M8HHM92ZZARYN0ZBTGVMWCWW": 230
+  }
+ }
+}

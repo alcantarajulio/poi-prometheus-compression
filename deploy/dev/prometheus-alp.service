@@ -1,0 +1,13 @@
+[Unit]
+Description=Instance C: Prometheus 3.16.0 fork with the ALP selector
+After=network-online.target
+
+[Service]
+User=prometheus
+Group=prometheus
+ExecStart=/opt/poi/alp/prometheus --config.file=/opt/poi/dev/dev.yml --storage.tsdb.path=/var/lib/prometheus-dev/alp --storage.tsdb.retention.time=60d --web.listen-address=127.0.0.1:9092 --web.enable-remote-write-receiver --enable-feature=alp-selector
+Restart=on-failure
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

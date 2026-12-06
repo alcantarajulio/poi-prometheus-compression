@@ -1,0 +1,8 @@
+# Instances B (Prometheus 3.16.0) and C (3.16.0 fork with the ALP selector):
+# XOR2 head chunks. The samples arrive by remote write from rwreplay.
+global:
+  scrape_interval: 30s
+storage:
+  tsdb:
+    chunk_encoding:
+      floats: xor2

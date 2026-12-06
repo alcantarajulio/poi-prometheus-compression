@@ -1,0 +1,89 @@
+\section{O seletor dentro do Prometheus}
+\label{sec:prometheus}
+
+A emulação da Seção~\ref{sec:resultados} mede o seletor fora do servidor, numa janela de 4 horas. Para saber se o ganho se mantém num TSDB de verdade e em outras janelas, implementei o seletor num fork do Prometheus 3.16.0 e o apliquei a três blocos inteiros copiados do servidor do LSD.
+As mudanças do fork estão no repositório do trabalho como um patch sobre a v3.16.0, em \href{https://github.com/alcantarajulio/poi-prometheus-compression/tree/main/fork}{\nolinkurl{github.com/alcantarajulio/poi-prometheus-compression/tree/main/fork}}.
+
+O próprio Prometheus já fez algo parecido. A versão 1.x tinha quatro codificações de valor dentro de um chunk (uma para valores constantes, um delta-of-delta para inteiros, o XOR e os valores sem compressão) e recodificava o chunk quando uma amostra nova quebrava a codificação escolhida \cite{prom-varbit}; o delta-of-delta para inteiros cobria os contadores inteiros, um caso em que, no LSD, o ALP e o XOR se equivalem na média (\ClContIntAlp{} e \ClContIntXor{} bytes por amostra). Em 2019, numa discussão sobre a compressão dos chunks, Björn Rabenstein sugeriu começar sempre com o esquema do Gorilla e escolher outras codificações na compactação, para séries apenas de inteiros ou constantes \cite{prom-issue5865}. A issue fechou em 2026 sem implementação. Meu fork faz essa recodificação na compactação, com o ALP como alternativa e a escolha feita por teste em cada chunk.
+
+\subsection{Implementação}
+
+Criei no fork uma codificação nova, \code{EncALP}, com o valor 7 no byte de encoding do chunk. Um chunk ALP guarda o número de amostras em 2 bytes, os timestamps no esquema delta-of-delta do XOR e os valores no ALP da emulação, com o cabeçalho compacto da Tabela~\ref{tab:adaptacoes}; o código dos valores é o porte do código dos autores \cite{alp-code}. Como o ALP precisa de todos os valores do chunk para escolher $e$ e $f$, o chunk ALP é imutável.
+
+O head continua gravando em XOR2, e o seletor roda na compactação de nível 1, quando as duas horas do head são gravadas num bloco em disco. Para cada chunk float, ele codifica as amostras em ALP e mantém o resultado quando ele é menor que o chunk XOR2. Chunks com start timestamp permanecem em XOR2, porque o chunk ALP não guarda esse campo. Antes da troca, decodifica o chunk novo e compara cada amostra bit a bit com o original, e, se alguma diferir, o chunk original é mantido. Chunks com mais de 255 amostras também permanecem inalterados, pois o cabeçalho compacto grava a posição das exceções em 8 bits; com o alvo padrão de 120 amostras, um chunk tem no máximo 240 e não chega a esse limite. A Figura~\ref{fig:seletor} mostra o caminho de cada chunk.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{figures/diagrams/selector}
+\caption{O caminho de um chunk float pelo seletor, na compactação de nível 1. Um chunk ``cabe no ALP'' quando não tem start timestamp e tem até 255 amostras. O leitor não precisa saber dessa escolha: o byte de encoding do chunk diz qual decodificador usar.}
+\label{fig:seletor}
+\end{figure}
+
+O seletor vem desativado por padrão, como as outras funções experimentais do Prometheus, e liga pela opção \code{-{}-enable-feature=}\allowbreak\code{alp-selector}. Ele exporta contadores de chunks, de bytes de entrada e de saída e do tempo gasto, com o prefixo \code{prometheus\_tsdb\_}\allowbreak\code{alp\_selector\_}. Para ler, o querier abre cada chunk pela interface comum e recebe o iterador do encoding certo. Um caminho ficou sem tratamento: quando uma exclusão de amostras cobre um chunk, o Prometheus recria o chunk no mesmo encoding, e o ALP não aceita amostras novas, então a limpeza dessas exclusões e a compactação do bloco falham (Seção~\ref{sec:ameacas}). Os testes de unidade cobrem o chunk ALP, a troca na compactação e chunks de 240, 255 e 300 amostras.
+
+\subsection{Blocos e procedimento}
+
+O servidor de produção guarda blocos de nível 4 com 54 horas, que não são mais compactados. Copiei três deles por \code{rsync}, apenas com leitura, e verifiquei o SHA-256 de cada arquivo na produção e em cada cópia. O primeiro bloco, de 26 a 28/11, eu escolhi antes de definir um sorteio. Para não depender dessa escolha, sorteei mais dois com uma regra fixada antes: entre os blocos de nível 4 com 54 horas, tirei o bloco já escolhido e os que a retenção apagaria nos sete dias seguintes, ordenei os 23 restantes pelo identificador e sorteei dois com o gerador pseudoaleatório do Python e a semente 17, a mesma do sorteio das séries.
+
+Para medir, escrevi uma ferramenta, \code{alprewrite}, que reescreve um bloco fechado com o próprio código de compactação do Prometheus, em quatro variantes. Na variante XOR a ferramenta copia os chunks como estão; ela serve de controle, porque passa pelo mesmo código das outras. Na variante XOR2 a ferramenta recodifica cada chunk em XOR2 com as mesmas fronteiras, como gravaria um servidor 3.16 com XOR2 no head. A variante com seletor passa esses chunks XOR2 pelo seletor, que é a configuração que proponho, e a quarta passa os chunks XOR originais pelo seletor, como num servidor que não liga a XOR2. A ferramenta lê o original e cada reescrita lado a lado e interrompe a execução se qualquer série, fronteira de chunk ou amostra diferir, o que não aconteceu em nenhuma das quatro variantes dos três blocos. Sobre os chunks XOR2, ela calcula também o tamanho do ALP em todo chunk e o do seletor com o cabeçalho original do ALP, de 13 bytes por vetor (o benchmark dos autores conta 11, sem a contagem de exceções).
+
+A variante XOR2 mantém as fronteiras que a versão 2.45 gravou. O head da 3.16 cortaria de outra forma os chunks que passam de cerca de 1~KiB, mas nos três blocos no máximo \BlAcima{} dos chunks XOR2 passam desse tamanho, uma diferença de corte pequena demais para mudar os resultados.
+
+Antes de ler a saída da ferramenta no primeiro bloco, registrei no diário do experimento uma previsão tirada da janela de 4 horas: a XOR2 ficaria cerca de \GxXorDois{} abaixo do XOR, e o seletor perto dos \SelXAGanho{} da emulação e dos \ReplaySelGanho{} do replay. O cabeçalho compacto e o seletor já estavam fixos nessa hora, pois a previsão usa o resultado da emulação com eles. Os blocos, de outros dias e com todas as séries, são assim um teste fora da amostra para os dois. Não defini um critério de acerto naquela hora. Depois do resultado, usei como critério o intervalo de 95\% do conjunto sorteado, que vai de \IcXorDois{} para a XOR2 e de \IcSelXA{} para o seletor.
+
+Rodei as medidas numa máquina virtual da nuvem do LSD, com o hipervisor KVM, 8 processadores virtuais (vCPUs) Intel Haswell, 16~GB de memória, Ubuntu 24.04, kernel 6.8 e Go 1.27.4. Um único binário, compilado do fork, mediu os três blocos, e guardei o SHA-256 de cada arquivo de código alterado. Durante a medição parei os outros serviços da máquina e registrei, a cada 10 segundos, o tempo que o hipervisor subtraiu dela, que foi nulo. No bloco de 26 a 28/11, repeti cinco vezes, em ordem rotativa, as reescritas XOR2 e com seletor e a leitura completa das variantes XOR, XOR2 e com seletor, e relato a mediana com o mínimo e o máximo. A leitura completa abre o bloco pelo \code{ChunkQuerier} do Prometheus, passa por todas as séries e soma todos os valores, com os arquivos já no cache de páginas depois de uma leitura de aquecimento. A ferramenta usa um único núcleo.
+
+\subsection{Resultados}
+
+\begin{table}[ht]
+\centering
+\caption{Bytes de chunk nos três blocos da produção. As linhas ``vs.'' dão a redução em relação à variante indicada. ``Seletor'' é o seletor sobre a XOR2 com o cabeçalho compacto, e ``seletor sobre o XOR'' é o seletor num servidor sem a XOR2. ``Arquivos de chunk'' inclui o enquadramento de cada chunk, e ``bloco inteiro'' inclui também o índice.}
+\label{tab:blocos}
+\small
+\input{tables/blocks}
+\end{table}
+
+Nos três blocos da Tabela~\ref{tab:blocos}, o seletor ocupa \BlSel{} menos bytes de chunk que a XOR2 e passa \BlAlpChunks{} dos chunks para o ALP. Em relação ao XOR que o LSD grava hoje, a XOR2 com o seletor economiza \BlSelXor{} nos bytes de chunk, mas o ganho se dilui no disco. Nos arquivos de chunk, cada chunk carrega ainda o tamanho, o byte de encoding e um código de verificação CRC32, cerca de \BlEnquadramento{} bytes por chunk, e, nesses arquivos, o ganho se reduz a \BlSelArquivos{}; no bloco inteiro, que inclui o índice com as séries e a posição de cada chunk, ele fica em \BlSelBloco{}, já que o índice quase não muda e ocupa cerca de \BlIndex{} do bloco.
+
+Num servidor que não liga a XOR2, o seletor sozinho economizaria \BlSelSobreXor{} dos bytes de chunk. Essa linha mede melhor o ganho que vem só dos valores, porque nela os chunks antes e depois usam os timestamps do XOR; a linha contra a XOR2 mistura valores e timestamps, como a Seção~\ref{sec:resultados} mostrou para o cAdvisor.
+
+Pelo critério que defini depois do resultado, o seletor ficou dentro do intervalo da emulação nos \BlSelDentro{} blocos. A XOR2 ficou \BlXorDois{} abaixo do XOR, um ganho maior que os \GxXorDois{} previstos, e ficou fora do intervalo em \BlXorDoisFora{} dos \BlN{} blocos, de modo que considero a previsão apenas parcialmente confirmada. O intervalo de \emph{bootstrap} mede a variação entre as séries de uma mesma janela, e os blocos vêm de outros dias e trazem todas as séries do servidor.
+
+Parte do ganho vem do cabeçalho compacto. Com o cabeçalho original do ALP, o seletor economiza \BlCabOrig{} sobre a XOR2 e escolhe o ALP em apenas \BlCabOrigChunks{} dos chunks, enquanto com o cabeçalho compacto ele escolhe o ALP em \BlAlpChunks{}, já que os 13 bytes do cabeçalho original têm grande peso num chunk que ocupa, em média, de \BlBytesChunk{} bytes no XOR nesses blocos. Pôr o ALP em todo chunk, sem escolher, rende apenas \BlAlpSo{}. A emulação dava \GdAlp{} para o ALP em todo chunk, dentro dessa faixa, e \AlpOrigSelXA{} para o seletor com o cabeçalho original, um pouco abaixo dos \BlCabOrig{} dos blocos.
+
+\begin{table}[ht]
+\centering
+\caption{Bytes por prefixo do nome da métrica, somados nos três blocos. ``Bytes XOR2'' é a fração dos bytes de chunk na variante XOR2. As colunas ``vs.'' dão a redução em relação à variante indicada, e valor negativo quer dizer mais bytes. ``Economia'' é a fração dos bytes que o seletor economiza sobre a XOR2, e ``Em ALP'' é a fração dos chunks do prefixo que o seletor passa para o ALP. ``Sel.'' é o seletor.}
+\label{tab:prefixos}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\input{tables/prefixes}
+\end{table}
+
+A Tabela~\ref{tab:prefixos} separa os bytes pelo prefixo do nome da métrica, que no Prometheus costuma identificar o exporter. As métricas do node\_exporter (\code{node\_}) e do cAdvisor (\code{container\_}) têm \PfNodeBytes{} e \PfContainerBytes{} dos bytes. O seletor elimina \PfNodeSel{} dos bytes do node\_exporter, que respondem por \PfNodeEconomia{} da economia; a métrica que mais economiza é \code{node\_cpu\_seconds\_total}, um contador com poucas casas decimais, o caso em que o ALP grava inteiros pequenos. Nas métricas do cAdvisor a situação é outra. Nelas a XOR2 ocupa \PfContainerXorDoisMais{} a mais que o XOR, pelos desvios de timestamp acima de 4,1~s (Tabela~\ref{tab:dod}), e quando o seletor troca um chunk XOR2 do cAdvisor por um chunk ALP, que usa os timestamps do XOR, boa parte da economia vem dos timestamps. Em relação ao XOR, o seletor reduz esse prefixo em apenas \PfContainerSelXor{}.
+
+\begin{table}[ht]
+\centering
+\caption{Tempos no bloco de 26 a 28/11, com a primeira versão do decodificador ALP do fork e com a versão otimizada: mediana de cinco execuções, com o mínimo e o máximo entre parênteses. A leitura completa decodifica todas as amostras do bloco.}
+\label{tab:tempos-bloco}
+\small
+\input{tables/blocktiming}
+\end{table}
+
+Na escrita, o seletor levou \TaSelS{}~s no bloco de 26 a 28/11, \TaSelFrac{} do tempo da reescrita com seletor, ou \TaSelNs{}~ns por amostra nesta máquina (Tabela~\ref{tab:tempos-bloco}). Uma compactação de nível 1 no LSD cobre duas horas, cerca de 1/27 das amostras de um bloco de 54 horas, então o seletor consumiria cerca de \TaSelCompacta{}~s de um núcleo desta máquina a cada duas horas, ou \TaSelNucleo{} de um núcleo. A verificação das amostras quase não influi nesse tempo: com a versão mais lenta do decodificador, descrita a seguir, o seletor levava \TbSelNs{}~ns por amostra.
+
+Na leitura, o seletor custa mais do que a emulação indicava. Ler todas as amostras do bloco custou \TaLeXor{}~ns por amostra no XOR, \TaLeXorDois{} na XOR2 e \TaLeSel{} com o seletor, \TaLeSelMais{} a mais que a XOR2, ou cerca de \TaLeSelMaisMs{}~ms a mais para cada milhão de amostras decodificadas; na emulação, a leitura com seletor ficava em \TDecSelXA{}~ns por amostra, perto dos \TDecXorDois{} da XOR2. O decodificador medido carrega 64 bits de uma vez e não aloca memória em cada chunk. Uma primeira versão, que montava cada valor byte a byte e alocava vetores temporários no ALP\_rd, deixava a leitura \TbLeSelMais{} mais lenta que a XOR2. A Tabela~\ref{tab:tempos-bloco} mostra as duas versões, que gravam o mesmo formato e devolvem as mesmas amostras.
+
+Não isolei com segurança a causa da diferença que resta. Testei uma hipótese com uma ferramenta de leitura à parte, no mesmo bloco e com o mesmo código, que lê o bloco pelo mesmo caminho do querier e calcula um hash de todas as amostras; esse hash acrescenta um custo fixo a cada amostra e torna as razões dela menores que as da Tabela~\ref{tab:tempos-bloco}. A hipótese é a troca de iterador: o querier do Prometheus mantém um único iterador por série e, a cada troca entre um chunk XOR2 e um ALP, cria outro, e os buffers do ALP crescem novamente. Com um iterador por encoding, as alocações diminuem e a diferença para a XOR2 nessa ferramenta passa de \RpUnicoMais{} para \RpPorEncMais{}. A mesma leitura com um único iterador, repetida com o perfil de CPU ativado, resultou em \RpUnicoRepMais{}, uma variação maior que a da hipótese. Outra explicação possível é o tipo de dado: a XOR2 tem um caminho de um bit por amostra para valor e timestamp repetidos, e o ALP decodifica toda amostra da mesma forma, então ele deve ficar atrás nos chunks constantes, que são a maioria no LSD. Não testei essa explicação no bloco.
+
+\begin{table}[ht]
+\centering
+\caption{Latência das regras da produção como consultas de intervalo de 6 horas no bloco de 26 a 28/11. As colunas XOR, XOR2 e Seletor dão a mediana e o p95 (o percentil 95), em milissegundos, do tempo de execução no servidor, com a mediana das passadas de cada par (consulta, janela). As razões comparam o seletor com a XOR2 par a par (p50) e no tempo somado de todos os pares.}
+\label{tab:promql}
+\small
+\input{tables/promql}
+\end{table}
+
+Para verificar se essa diferença afeta o uso real, medi a latência de consultas (Tabela~\ref{tab:promql}). Na produção, as regras leem apenas os últimos minutos, que estão no head, onde o seletor não atua; por isso usei as expressões das regras como consultas históricas, que leem os blocos. Iniciei três servidores com o mesmo binário do fork, cada um com uma das variantes do bloco de 26 a 28/11, e rodei as \PqRegras{} expressões de regra da produção como consultas de intervalo de 6 horas, com passo de 1 minuto, em \PqJanelas{} janelas sorteadas dentro do bloco. A ordem das variantes foi sorteada em cada consulta. Com cache quente, cada par passou por uma rodada de aquecimento e três medidas; com cache frio, usei uma janela por expressão, com uma consulta por variante, e esvaziei o cache de páginas antes de cada uma. Nas \PqConsultas{} consultas, as três variantes deram a mesma resposta em todas as \PqConjuntos{} comparações. Em \PqQuenteVazios{} dos \PqQuentePares{} pares com cache quente a resposta não tem séries, como numa regra de alerta que não dispara, mas a consulta lê as amostras do mesmo jeito.
+
+Com cache quente, o seletor deixou as consultas \PqQuenteMed{} mais lentas na mediana dos pares, e o tempo somado de todas aumentou apenas \PqQuenteSoma{}. Com cache frio, a mediana do seletor ficou \PqFrioMed{} abaixo da XOR2, uma diferença pequena diante da variação entre as consultas; os arquivos dele são menores, mas não medi os bytes lidos do disco. No p95 do tempo das consultas, uma das medidas que planejei antes, o seletor não fica atrás da XOR2: \PqQuenteSelPnf{} contra \PqQuenteXorDoisPnf{}~ms com cache quente e \PqFrioSelPnf{} contra \PqFrioXorDoisPnf{}~ms com cache frio. As análises do resto deste parágrafo eu decidi depois de ver os resultados, e por isso são exploratórias. Se a decodificação ficasse \TaLeSelMais{} mais lenta nas consultas, como na leitura completa, o aumento de \PqQuenteSoma{} no tempo somado indicaria que ela ocupa cerca de \PqParteDec{} desse tempo; o resto vai para o índice, a avaliação do PromQL e a montagem da resposta. Não medi essa parte diretamente. As consultas que leem mais amostras também não mostram mais da diferença: no quarto dos pares que mais leem, \PqPesadoPares{} pares com pelo menos \PqPesadoAmostras{} amostras, o seletor fica \PqPesadoMed{} mais lento na mediana, como no conjunto todo. A razão varia muito de um par para outro, sobretudo nas consultas de cerca de 1~ms. No p95 dos pares, o seletor fica \PqQuentePnf{} mais lento que a XOR2 com cache quente e \PqFrioPnf{} com cache frio, mas a XOR2 comparada com o XOR, que têm o mesmo custo na leitura completa, fica \PqQuenteCtlPnf{} e \PqFrioCtlPnf{} mais lenta no mesmo percentil. No quarto mais pesado, os dois valores ficam em \PqPesadoPnf{} e \PqPesadoCtlPnf{}. Essa cauda é compatível com o ruído da medida. Esses p95 são da razão de cada par; os p95 da Tabela~\ref{tab:promql} são do tempo das consultas.

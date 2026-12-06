@@ -1,0 +1,8 @@
+# go run ./cmd/alpreplay -sample ../data/sample   (fork alcantarajulio/prometheus, branch alp-selector, base v3.16.0)
+# Two real TSDBs, XOR2 head chunks, compacted into 2-hour blocks; the second one with --enable-feature=alp-selector.
+2498 series, 949195 samples
+compared 2498 series and 949195 samples: identical
+xor2      chunks map[XOR2:8385] bytes map[XOR2:1106552] total 1106552 B (1.166 B/sample), chunk files on disk 1159103 B, compaction 6.575s
+xor2-alp  chunks map[XOR2:588 ALP:7797] bytes map[XOR2:135194 ALP:761231] total 896425 B (0.944 B/sample), chunk files on disk 948951 B, compaction 6.526s
+selector counters: input 1106552 B, output 896425 B (19.0% smaller), 0.202 s
+chunk bytes: 19.0% smaller with the selector; chunk files: 18.1% smaller

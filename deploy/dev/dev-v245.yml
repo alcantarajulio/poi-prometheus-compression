@@ -1,0 +1,4 @@
+# Instance A: Prometheus 2.45.0, the same version and storage settings as the
+# LSD production servers. The samples arrive by remote write from rwreplay.
+global:
+  scrape_interval: 30s

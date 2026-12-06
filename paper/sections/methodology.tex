@@ -1,0 +1,63 @@
+\section{Metodologia}
+\label{sec:metodologia}
+
+A Figura~\ref{fig:arranjo} resume os dois caminhos dos dados: um conjunto de séries sorteadas, lido pela API, para a emulação da Seção~\ref{sec:resultados}, e blocos inteiros, copiados do servidor, para o fork da Seção~\ref{sec:prometheus}.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{figures/diagrams/setup}
+\caption{Arranjo experimental. Em cima, a emulação: séries sorteadas e lidas pela API do servidor, cortadas em chunks com a regra da versão 2.45 e codificadas por cada codec. Embaixo, o fork: blocos copiados do servidor, reescritos em quatro variantes numa máquina virtual e carregados em três instâncias do fork para medir a latência.}
+\label{fig:arranjo}
+\end{figure}
+
+\subsection{Dados}
+
+Os dados vêm do Prometheus de produção do LSD, na versão 2.45.0, sem opções experimentais, com retenção de 60 dias e o alvo padrão de 120 amostras por chunk. No dia da coleta o servidor tinha \TsdbSeries{} séries no head, e a maior parte dos jobs coletava a cada 30 segundos. O cAdvisor, que exporta métricas de contêineres, manda timestamps próprios, e o job dele usa \code{honor\_timestamps:\nobreakspace{}true}, o padrão.
+
+Nesta parte do trabalho não copiei os blocos do TSDB (eles aparecem apenas na Seção~\ref{sec:prometheus}). Usei a API HTTP do servidor, apenas com consultas de leitura e timeout de 20 segundos. A API devolve as amostras brutas de um seletor com intervalo, como \code{métrica[4h]}, com o timestamp em milissegundos e o valor na menor representação decimal que volta ao mesmo \code{float64}, de modo que cada par que recebi tem os mesmos bits do par guardado no TSDB. Os marcadores de staleness, um NaN especial que o Prometheus grava quando uma série desaparece, não vêm pela API e foram excluídos.
+
+Sorteei 2.500 séries com probabilidade uniforme entre as séries presentes no fim da janela, com semente fixa, em três passos: primeiro o nome da métrica, com peso pelo número de séries do nome; depois o par (job, instância), com peso pelo número de séries do par; por fim uma série do par. Cada consulta pede um nome e um alvo, o que mantém a carga baixa no servidor. Para evitar consultas pesadas, eu pularia os grupos com mais de 3.000 séries, mas nenhum sorteio caiu num grupo desse tamanho. Em dois casos o sorteio escolheu um grupo mais vezes do que ele tinha séries, e por isso o conjunto ficou com \NSeries{} séries. A janela tem 4 horas, de \JanelaInicio{} a \JanelaFim{} (UTC), e cobre dois blocos de duas horas inteiros. No fim, o conjunto sorteado tem \NAmostras{} amostras de \NNomes{} nomes de métrica e \NJobs{} jobs.
+
+\subsection{Corte em chunks}
+
+Cortei cada série em chunks com a regra de \code{memSeries.appendPreprocessor} da versão 2.45, reescrita em Go: fim da faixa de duas horas, previsão de fim com 30 amostras e limite de 240 amostras. Como a janela começa num limite de bloco, os chunks da emulação têm os mesmos limites dos chunks do servidor. O conjunto sorteado ficou com \NChunks{} chunks, ou \AmostrasPorChunk{} amostras por chunk em média, e o servidor registra \TsdbAmostrasChunk{} amostras por chunk nas compactações, pela métrica \code{prometheus\_tsdb\_compaction\_chunk\_samples}. Como o servidor não coleta as próprias métricas, li esse número e o tamanho dos chunks diretamente do endpoint \code{/metrics} dele; os dois contadores somam as compactações de nível 1, que gravam o head em disco, desde o início do processo, \TsdbDias{} dias antes da coleta.
+
+A versão 3.x também corta um chunk XOR ou XOR2 que passa de cerca de 1~KiB. A 2.45 não tem esse limite, e usei o corte dela para todos os codecs. Para medir a sensibilidade ao tamanho do chunk, repeti o corte com alvo de 240 amostras, e para a XOR2 simulei ainda o head da 3.16, com o limite de bytes e o cálculo de fim em ponto flutuante dessa versão.
+
+\subsection{Implementações}
+
+Escrevi todo o código de medição em Go. Para o XOR e a XOR2 usei o código original do Prometheus, das tags v2.45.0 e v3.16.0: copiei os arquivos do pacote \code{tsdb/chunkenc} e substituí apenas os tipos de histograma por tipos vazios, que os codecs de float não usam. O Chimp, o Chimp128, o Elf e o ALP são portes para Go das implementações de referência dos autores \cite{chimp-code,elf-code,alp-code}, com as mudanças da Tabela~\ref{tab:adaptacoes}. Esses quatro codecs codificam apenas valores, então acrescentei a eles a codificação de timestamps do XOR da 2.45 e o mesmo cabeçalho de 2 bytes com o número de amostras. Contra o XOR, portanto, a diferença deles vem só dos valores; contra a XOR2, ela mistura valores e timestamps, já que a XOR2 também muda a codificação dos timestamps. Para medir um comportamento da XOR2 em chunks com mais de 127 amostras, descrito na Seção~\ref{sec:resultados}, criei também a variante XOR2c, uma cópia da XOR2 com duas condições alteradas.
+
+\begin{table}[ht]
+\centering
+\caption{Adaptações dos portes ao chunk do Prometheus. O cabeçalho compacto do ALP é uma adaptação minha, e a Seção~\ref{sec:resultados} mostra também o resultado com o cabeçalho original.}
+\label{tab:adaptacoes}
+\small
+\begin{tabular}{lp{11cm}}
+\toprule
+Codec & Adaptação \\
+\midrule
+Todos & O número de amostras vem do cabeçalho do chunk, então não há marcador de fim de fluxo. \\
+Elf & NaN guarda os bits originais, porque o original troca qualquer NaN pelo NaN canônico e apagaria o marcador de staleness. Valores com $\beta^* \geq 16$ e valores cuja restauração não devolve o valor exato vão sem apagar. Limites na busca de dígitos para valores acima de $10^{16}$, que no original lançam exceção. \\
+ALP & O chunk faz o papel do vetor e do row group: a busca de $e$ e $f$ roda sobre uma amostra do chunk, com passo de $n/32$ valores como no original (40 valores num chunk de 120), e usa o critério e o desempate do original. Cabeçalho compacto: $e$, $f$ e a largura em 5, 5 e 7 bits, base em varint e posição de exceção em 8 bits. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Verifiquei cada chunk, em cada codec, decodificando o resultado e comparando bit a bit com a entrada, NaN incluído, e nenhum chunk falhou. Também reimplementei em Go, a partir do artigo do Gorilla e com as faixas do Prometheus, a codificação dos timestamps e a dos valores, cada uma em separado. Somadas ao cabeçalho de 2 bytes, elas dão o mesmo tamanho do XOR original em todos os chunks, o que permite decompor o custo do XOR nessas três partes. O bitstream do Prometheus deixa um byte zerado no fim do chunk quando a última escrita é um byte inteiro que começa num limite de byte, e esse byte conta no tamanho, como no servidor.
+
+\subsection{Medidas}
+
+A medida principal é bytes por amostra, a soma dos bytes dos chunks dividida pela soma das amostras. Ela aproxima o disco ocupado, mas exclui o índice do bloco e o enquadramento de cada chunk nos arquivos, que a Seção~\ref{sec:prometheus} mede. Também calculo o ganho em média geométrica por chunk, a medida usada no pull request 19962, que atribui o mesmo peso a chunks grandes e pequenos. Separo os chunks pelo tipo da métrica nos metadados (contador, gauge e outros) e por classe de valor. Um chunk é constante quando todos os valores têm os mesmos bits, inteiro quando os valores variam mas são todos inteiros, e fracionário nos outros casos, inclusive quando há NaN ou infinito.
+
+O tempo de escrita é o tempo para codificar todos os chunks do conjunto sorteado, e o de leitura é o tempo para decodificá-los. Os dois aparecem em nanossegundos por amostra, com a mediana de \Repeticoes{} repetições, numa só thread de um Apple M4 com Go 1.27.4. Os portes não têm as otimizações do código do Prometheus, por isso uso esses tempos apenas para comparar ordens de grandeza. Não fixei antes da medição um limite para ``lento demais'' na QP4; na discussão, comparo o custo com o tempo de um núcleo do Apple M4 e de um núcleo da máquina virtual da Seção~\ref{sec:prometheus}.
+
+\subsection{Seletor por chunk}
+
+A evolução que avalio é um seletor de codec por chunk. Quando o chunk fecha, o seletor codifica as amostras com cada candidato e guarda o menor resultado, com 3 bits que identificam o codec. No arquivo de chunks do Prometheus cada chunk já tem um byte de encoding, e esses 3 bits poderiam ir nele sem custo; contei os 3 bits mesmo assim. Na medição de tempo, o seletor em Go grava o identificador num byte inteiro. O head continua escrevendo em XOR2, que aceita amostras uma a uma, e a troca de codec ocorre apenas no fechamento.
+
+Comparo seis políticas: XOR2 em todo chunk; uma regra que escolhe o codec pelo tipo da métrica e pela classe de valor; ALP nos chunks constantes e XOR2 no resto; testar XOR2 e XOR; testar XOR2 e ALP; e testar os seis codecs. A política que testa XOR2 e XOR serve de controle, pois mostra quanto se economiza apenas ao trocar, em parte dos chunks, a codificação da XOR2 pela do XOR, sem o ALP. Aprendo a regra numa metade das séries e a avalio na outra, nas duas direções, para não medir o ganho nos mesmos dados que a escolheram.
+
+\subsection{Timestamps}
+
+Para a QP5 meço os bits de timestamp do XOR por job e comparo três alternativas. A primeira é uma faixa a mais de 7 bits para desvios pequenos, com prefixo de 2 bits, mantendo as faixas do XOR com um bit a mais de prefixo cada. A segunda é o teto, com todos os delta-of-delta iguais a zero. A terceira simula \code{honor\_timestamps:\nobreakspace{}false} no cAdvisor: com essa opção, cada coleta grava o valor exposto com o timestamp da própria coleta, já alinhado pelo Prometheus. Uso como instantes de coleta os timestamps da série \code{up} de cada alvo do cAdvisor e, para cada coleta, o valor da última amostra original anterior a ela. A série simulada termina quando passa da última amostra original mais o maior intervalo já visto nela, porque depois disso o contêiner deve ter sumido.
